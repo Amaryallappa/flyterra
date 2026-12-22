@@ -1,19 +1,34 @@
-import { useState } from 'react'
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery, useMutation, keepPreviousData } from '@tanstack/react-query'
 import { fieldsApi, Field } from '@/api/fields'
 import { bookingsApi, SlotResponse, CartridgeConfig } from '@/api/bookings'
+import {
+  chemicalsApi, quoteSprayJob, saveBookingChemicals, densityUnconfirmed,
+  type Chemical, type Quote,
+} from '@/api/chemicals'
 import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { apiErrorMsg } from '@/api/client'
-import { CheckCircle2, ChevronRight, ChevronLeft, Loader2, FlaskConical } from 'lucide-react'
-import { format, addDays } from 'date-fns'
+import { supabaseErrorMsg } from '@/api/supabase'
+import {
+  CheckCircle2, ChevronRight, ChevronLeft, Loader2, FlaskConical,
+  AlertTriangle, Info, Droplets, RotateCw, Clock, Hand,
+} from 'lucide-react'
+import { format } from 'date-fns'
 
 // ── Wizard state ──────────────────────────────────────────────────────────────
+
+/** One chemical the farmer ticked, with the dose they want. Order is the order
+ *  they ticked them in — it decides the legacy cartridge_1..5 mapping. */
+interface Selection {
+  chemical_id: number
+  ml_per_acre: number
+}
 
 interface WizardState {
   selectedFields:   number[]
   date:             string
-  cartridges:       CartridgeConfig
+  selections:       Selection[]
   selectedSlot:     string | null   // "HH:MM"
   slotResponse:     SlotResponse | null
   drone_id:         number | null
@@ -28,11 +43,65 @@ const EMPTY_CART: CartridgeConfig = {
   cartridge_5_ml_per_acre: 0,
 }
 
-const CART_LABELS = [
-  'Cartridge 1', 'Cartridge 2', 'Cartridge 3', 'Cartridge 4', 'Cartridge 5',
-] as const
+/** The station carries 8 cartridges, but `job_configurations` only has five
+ *  columns. Everything the farmer picked is stored in `booking_chemicals`;
+ *  the first five also go into the legacy columns so already-deployed
+ *  consumers of job_configurations keep working. */
+const LEGACY_CARTRIDGE_SLOTS = 5
+
+function legacyCartridgeConfig(selections: Selection[]): CartridgeConfig {
+  const cfg: CartridgeConfig = { ...EMPTY_CART }
+  selections.slice(0, LEGACY_CARTRIDGE_SLOTS).forEach((s, i) => {
+    const key = `cartridge_${i + 1}_ml_per_acre` as keyof CartridgeConfig
+    cfg[key] = Math.max(0, Math.round(Number(s.ml_per_acre) || 0))
+  })
+  return cfg
+}
+
+/** Order the catalogue is shown in. Anything with a type we don't know about
+ *  (the water carrier, for instance) is appended, never dropped. */
+const TYPE_ORDER = ['Herbicide', 'Insecticide', 'Fungicide', 'Fertilizer', 'Biostimulant']
 
 const steps = ['Select Fields', 'Spray Configuration', 'Date & Time Slot', 'Confirm & Pay']
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+const n = (v: unknown): number => {
+  const x = Number(v)
+  return Number.isFinite(x) ? x : 0
+}
+
+const inr = (v: unknown): string =>
+  `₹${n(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+/** Label rate band as text, e.g. "600–1600 ml/acre". */
+function labelBand(c: Chemical): string | null {
+  const lo = c.min_ml_per_acre == null ? null : n(c.min_ml_per_acre)
+  const hi = c.max_ml_per_acre == null ? null : n(c.max_ml_per_acre)
+  if (lo == null && hi == null) return null
+  if (lo != null && hi != null) return `${lo}–${hi} ml/acre`
+  if (lo != null) return `min ${lo} ml/acre`
+  return `max ${hi} ml/acre`
+}
+
+function outsideLabelRate(c: Chemical, rate: number): boolean {
+  if (!(rate > 0)) return false
+  const lo = c.min_ml_per_acre == null ? null : n(c.min_ml_per_acre)
+  const hi = c.max_ml_per_acre == null ? null : n(c.max_ml_per_acre)
+  if (lo != null && lo > 0 && rate < lo) return true
+  if (hi != null && hi > 0 && rate > hi) return true
+  return false
+}
+
+/** Debounce the quote inputs so a typed rate doesn't fire an RPC per keystroke. */
+function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value)
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms)
+    return () => clearTimeout(t)
+  }, [value, ms])
+  return v
+}
 
 // ── Main Component ────────────────────────────────────────────────────────────
 
@@ -42,7 +111,7 @@ export default function BookServicePage() {
   const [state, setState] = useState<WizardState>({
     selectedFields: [],
     date: format(new Date(), 'yyyy-MM-dd'),
-    cartridges: EMPTY_CART,
+    selections: [],
     selectedSlot: null,
     slotResponse: null,
     drone_id: null,
@@ -53,6 +122,69 @@ export default function BookServicePage() {
     queryKey: ['fields-verified'],
     queryFn: fieldsApi.listVerified,
   })
+
+  // ── Chemical catalogue ──────────────────────────────────────────────────
+  const {
+    data: chemicals = [],
+    isLoading: loadingChems,
+    isError: chemsError,
+    error: chemsErrObj,
+    refetch: refetchChems,
+  } = useQuery({
+    queryKey: ['chemicals', 'active'],
+    queryFn: () => chemicalsApi.list(),
+    staleTime: 5 * 60_000,
+  })
+
+  const chemById = useMemo(() => {
+    const m = new Map<number, Chemical>()
+    chemicals.forEach((c) => m.set(c.chemical_id, c))
+    return m
+  }, [chemicals])
+
+  const grouped = useMemo(() => {
+    const byType = new Map<string, Chemical[]>()
+    chemicals.forEach((c) => {
+      const t = c.chemical_type || 'Other'
+      if (!byType.has(t)) byType.set(t, [])
+      byType.get(t)!.push(c)
+    })
+    const known = TYPE_ORDER.filter((t) => byType.has(t))
+    const rest = [...byType.keys()].filter((t) => !TYPE_ORDER.includes(t)).sort()
+    return [...known, ...rest].map((t) => [t, byType.get(t)!] as const)
+  }, [chemicals])
+
+  // The station comes from the selected fields (all fields in a booking must
+  // belong to one station) until the slot lookup confirms it at step 2.
+  const stationIdForQuote = useMemo(() => {
+    const f = verifiedFields.find((x: Field) => state.selectedFields.includes(x.field_id))
+    return state.station_id ?? f?.station_id ?? null
+  }, [verifiedFields, state.selectedFields, state.station_id])
+
+  // ── Live quote ──────────────────────────────────────────────────────────
+  const quoteInput = useDebounced(
+    { fields: state.selectedFields, selections: state.selections, station: stationIdForQuote },
+    400,
+  )
+  const validSelections = quoteInput.selections.filter((s) => n(s.ml_per_acre) > 0)
+
+  const {
+    data: quote,
+    isFetching: quoting,
+    isError: quoteFailed,
+    error: quoteErrObj,
+  } = useQuery<Quote>({
+    queryKey: ['spray-quote', quoteInput.fields, validSelections, quoteInput.station],
+    queryFn: () => quoteSprayJob(
+      quoteInput.fields,
+      validSelections.map((s) => ({ chemical_id: s.chemical_id, ml_per_acre: n(s.ml_per_acre) })),
+      quoteInput.station,
+    ),
+    enabled: quoteInput.fields.length > 0 && validSelections.length > 0,
+    placeholderData: keepPreviousData,
+  })
+
+  const liveQuote = quote && !quote.error ? quote : null
 
   const { isFetching: loadingSlots } = useQuery({
     queryKey: ['slots', state.selectedFields, state.date],
@@ -76,7 +208,7 @@ export default function BookServicePage() {
   const createBooking = useMutation({
     mutationFn: () => bookingsApi.create({
       field_ids:        state.selectedFields,
-      cartridge_config: state.cartridges,
+      cartridge_config: legacyCartridgeConfig(state.selections),
       scheduled_start:  `${state.date}T${state.selectedSlot}:00`,
       drone_id:         state.drone_id!,
       station_id:       state.station_id!,
@@ -86,7 +218,7 @@ export default function BookServicePage() {
         // Collect all data required to create the booking on backend
         const details = {
           field_ids:        state.selectedFields,
-          cartridge_config: state.cartridges,
+          cartridge_config: legacyCartridgeConfig(state.selections),
           scheduled_start:  summary.scheduled_start, // use the normalized start from backend
           scheduled_end:    summary.scheduled_end,
           total_cost:       summary.total_cost,
@@ -101,7 +233,7 @@ export default function BookServicePage() {
     },
     onError: (err: unknown) => toast.error(apiErrorMsg(err, 'Booking failed')),
   })
- 
+
   const openRazorpay = (rz: NonNullable<typeof createBooking.data>['razorpay'], details: any) => {
     if (!rz) return
     const options = {
@@ -123,6 +255,25 @@ export default function BookServicePage() {
             razorpay_signature:   response.razorpay_signature,
           }, details)
           toast.success('Payment successful! Booking confirmed.')
+
+          // The booking row now exists — record exactly which chemicals and
+          // doses it was booked with. A failure here must not look like a
+          // failed payment, so it is reported separately.
+          const lines = liveQuote?.chemical_lines ?? []
+          if (verifyRes?.booking_id && lines.length > 0) {
+            try {
+              await saveBookingChemicals(verifyRes.booking_id, lines)
+            } catch (chemErr: unknown) {
+              console.error('saveBookingChemicals failed', chemErr)
+              toast.error(
+                'Booking is paid, but the chemical list could not be saved '
+                + `(${supabaseErrorMsg(chemErr, 'unknown error')}). `
+                + 'Please tell support before the job runs.',
+                { duration: 9000 },
+              )
+            }
+          }
+
           navigate(`/farmer/bookings/${verifyRes.booking_id}`)
         } catch {
           toast.error('Payment verification failed. Contact support.')
@@ -138,9 +289,19 @@ export default function BookServicePage() {
 
   const totalArea = verifiedFields
     .filter((f) => state.selectedFields.includes(f.field_id))
-    .reduce((sum, f) => sum + f.area_acres, 0)
+    .reduce((sum, f) => sum + n(f.area_acres), 0)
 
-  const cartTotal = Object.values(state.cartridges).reduce((s, v) => s + v, 0)
+  const totalMlPerAcre = state.selections.reduce((s, sel) => s + n(sel.ml_per_acre), 0)
+
+  // Chemicals that cannot be dosed by the station's peristaltic pumps.
+  const handMixChems = state.selections
+    .map((s) => chemById.get(s.chemical_id))
+    .filter((c): c is Chemical => !!c && c.is_pumpable === false)
+
+  const offLabelChems = state.selections
+    .map((s) => ({ chem: chemById.get(s.chemical_id), rate: n(s.ml_per_acre) }))
+    .filter((x): x is { chem: Chemical; rate: number } =>
+      !!x.chem && outsideLabelRate(x.chem, x.rate))
 
   const next = () => setStep((s) => Math.min(s + 1, 3))
   const prev = () => setStep((s) => Math.max(s - 1, 0))
@@ -148,16 +309,29 @@ export default function BookServicePage() {
   const canNext = () => {
     if (step === 0) return state.selectedFields.length > 0
     if (step === 1) {
-      const vals = Object.values(state.cartridges)
-      const allValid = vals.every(v => v === 0 || (v >= 30 && v <= 300))
-      return cartTotal > 0 && allValid
+      return state.selections.length > 0 && state.selections.every((s) => n(s.ml_per_acre) > 0)
     }
     if (step === 2) return !!state.selectedSlot
     return false
   }
 
-  const setCart = (key: keyof CartridgeConfig, val: number) =>
-    setState((s) => ({ ...s, cartridges: { ...s.cartridges, [key]: val } }))
+  const isSelected = (id: number) => state.selections.some((s) => s.chemical_id === id)
+  const rateOf = (id: number) => state.selections.find((s) => s.chemical_id === id)?.ml_per_acre ?? 0
+
+  const toggleChemical = (c: Chemical, on: boolean) =>
+    setState((s) => ({
+      ...s,
+      selections: on
+        ? [...s.selections, { chemical_id: c.chemical_id, ml_per_acre: n(c.default_ml_per_acre) }]
+        : s.selections.filter((x) => x.chemical_id !== c.chemical_id),
+    }))
+
+  const setRate = (id: number, val: number) =>
+    setState((s) => ({
+      ...s,
+      selections: s.selections.map((x) =>
+        x.chemical_id === id ? { ...x, ml_per_acre: val } : x),
+    }))
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -202,8 +376,8 @@ export default function BookServicePage() {
                 {(() => {
                   const firstSelectedField = verifiedFields.find((f: Field) => state.selectedFields.includes(f.field_id))
                   const filterStationId = firstSelectedField?.station_id
-                  
-                  const displayFields = filterStationId 
+
+                  const displayFields = filterStationId
                     ? verifiedFields.filter((f: Field) => f.station_id === filterStationId)
                     : verifiedFields
 
@@ -230,7 +404,7 @@ export default function BookServicePage() {
                               className="accent-brand-600 w-4 h-4" />
                             <div className="flex-1">
                               <p className="font-medium text-gray-900">{f.field_name}</p>
-                              <p className="text-sm text-gray-500">{f.crop_type} · {f.area_acres.toFixed(2)} acres</p>
+                              <p className="text-sm text-gray-500">{f.crop_type} · {n(f.area_acres).toFixed(2)} acres</p>
                             </div>
                           </label>
                         )
@@ -253,52 +427,170 @@ export default function BookServicePage() {
           </div>
         )}
 
-        {/* Step 1 — Spray Config & Date */}
+        {/* Step 1 — Chemicals & dose */}
         {step === 1 && (
           <div className="space-y-5">
             <h2 className="font-semibold text-gray-900">Spray Configuration</h2>
 
             <div>
-              <div className="flex items-center gap-2 mb-3">
+              <div className="flex items-center gap-2 mb-1">
                 <FlaskConical size={16} className="text-brand-600" />
-                <p className="text-sm font-medium text-gray-700">Cartridge Mix (ml per acre)</p>
+                <p className="text-sm font-medium text-gray-700">Chemicals &amp; Dose</p>
               </div>
-              <p className="text-xs text-gray-400 mb-3">Configure at least one cartridge. Set 0 for unused slots.</p>
-              <div className="space-y-3">
-                {CART_LABELS.map((label, i) => {
-                  const key = `cartridge_${i + 1}_ml_per_acre` as keyof CartridgeConfig
-                  return (
-                    <div key={key} className="flex items-center gap-4">
-                      <span className="text-sm text-gray-600 w-28 flex-shrink-0">{label}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={300}
-                        value={state.cartridges[key] || ''}
-                        placeholder="0"
-                        onChange={(e) => setCart(key, Math.max(0, parseInt(e.target.value) || 0))}
-                        className={`input w-32 ${
-                          state.cartridges[key] > 0 && (state.cartridges[key] < 30 || state.cartridges[key] > 300)
-                            ? 'border-red-500 bg-red-50' 
-                            : ''
-                        }`} />
-                      <span className="text-xs text-gray-400">ml/acre</span>
-                      {state.cartridges[key] > 0 && (state.cartridges[key] < 30 || state.cartridges[key] > 300) && (
-                        <span className="text-[10px] text-red-500 font-medium">Must be 30-300 ml</span>
-                      )}
+              <p className="text-xs text-gray-400 mb-4">
+                Pick the products to spray. Each one is loaded into its own cartridge at the base
+                station and metered per acre — the rate is pre-filled from the label dose.
+              </p>
+
+              {loadingChems ? (
+                <div className="flex justify-center py-10">
+                  <Loader2 size={24} className="animate-spin text-brand-500" />
+                </div>
+              ) : chemsError ? (
+                <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-sm text-rose-700">
+                  <p className="font-medium flex items-center gap-2">
+                    <AlertTriangle size={14} /> Could not load the chemical catalogue
+                  </p>
+                  <p className="text-xs mt-1 text-rose-600">{supabaseErrorMsg(chemsErrObj, 'Please try again.')}</p>
+                  <button type="button" onClick={() => refetchChems()}
+                    className="btn-secondary mt-3 text-xs py-1.5 px-3">Retry</button>
+                </div>
+              ) : chemicals.length === 0 ? (
+                <div className="text-center py-10 text-gray-400 text-sm">
+                  <p>No chemicals are available in the catalogue yet.</p>
+                  <p className="mt-1">Contact HecTerra support before booking.</p>
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  {grouped.map(([type, list]) => (
+                    <div key={type}>
+                      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2">
+                        {type}
+                      </p>
+                      <div className="space-y-2">
+                        {list.map((c) => {
+                          const selected = isSelected(c.chemical_id)
+                          const rate = n(rateOf(c.chemical_id))
+                          const offLabel = selected && outsideLabelRate(c, rate)
+                          const band = labelBand(c)
+                          return (
+                            <div key={c.chemical_id}
+                              className={`rounded-xl border-2 transition-colors ${
+                                selected ? 'border-brand-500 bg-brand-50' : 'border-gray-100 hover:border-brand-200'
+                              }`}>
+                              <div className="flex items-start gap-3 p-3">
+                                <input
+                                  id={`chem-${c.chemical_id}`}
+                                  type="checkbox"
+                                  checked={selected}
+                                  onChange={(e) => toggleChemical(c, e.target.checked)}
+                                  className="accent-brand-600 w-4 h-4 mt-1 flex-shrink-0" />
+                                <label htmlFor={`chem-${c.chemical_id}`} className="flex-1 min-w-0 cursor-pointer">
+                                  <p className="font-medium text-gray-900 text-sm leading-tight">
+                                    {c.chemical_name}
+                                    {c.trade_name && (
+                                      <span className="text-gray-500 font-normal"> · {c.trade_name}</span>
+                                    )}
+                                  </p>
+                                  <p className="text-xs text-gray-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                    {c.formulation && <span className="badge-gray">{c.formulation}</span>}
+                                    {band && <span>Label rate {band}</span>}
+                                    <span>· {inr(c.price_per_litre)}/L</span>
+                                    {c.is_pumpable === false && (
+                                      <span className="badge-orange">
+                                        <Hand size={10} className="mr-1" /> Hand pre-mix
+                                      </span>
+                                    )}
+                                  </p>
+                                </label>
+
+                                <div className="flex items-center gap-2 flex-shrink-0">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step={10}
+                                    aria-label={`${c.chemical_name} rate in ml per acre`}
+                                    value={selected ? (rateOf(c.chemical_id) || '') : ''}
+                                    placeholder={String(n(c.default_ml_per_acre))}
+                                    disabled={!selected}
+                                    onChange={(e) => setRate(
+                                      c.chemical_id,
+                                      Math.max(0, parseFloat(e.target.value) || 0),
+                                    )}
+                                    className={`input w-24 text-right ${
+                                      offLabel ? 'border-amber-400 bg-amber-50' : ''
+                                    } ${!selected ? 'opacity-50' : ''}`} />
+                                  <span className="text-[10px] text-gray-400 w-10 leading-tight">ml / acre</span>
+                                </div>
+                              </div>
+
+                              {selected && (offLabel || c.is_pumpable === false || densityUnconfirmed(c)) && (
+                                <div className="px-3 pb-3 -mt-1 space-y-1.5">
+                                  {offLabel && (
+                                    <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                                      <AlertTriangle size={13} className="mt-0.5 flex-shrink-0" />
+                                      <span>
+                                        <strong>{rate} ml/acre is outside the label rate</strong> ({band}).
+                                        Spraying off-label can damage the crop and is a legal risk —
+                                        you can still book, but please confirm with your agronomist.
+                                      </span>
+                                    </p>
+                                  )}
+                                  {c.is_pumpable === false && (
+                                    <p className="text-xs text-orange-700 bg-orange-50 border border-orange-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                                      <Hand size={13} className="mt-0.5 flex-shrink-0" />
+                                      <span>
+                                        This is a dry {c.formulation ?? 'powder'} formulation. The station's
+                                        pumps cannot dose it undiluted, so an operator pre-mixes it by hand
+                                        before the drone is filled.
+                                      </span>
+                                    </p>
+                                  )}
+                                  {densityUnconfirmed(c) && (
+                                    <p className="text-[11px] text-gray-500 flex items-start gap-1.5">
+                                      <Info size={12} className="mt-0.5 flex-shrink-0" />
+                                      Density for this product is still a published estimate, so the
+                                      station's weight check runs with a wider tolerance.
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
                     </div>
-                  )
-                })}
-              </div>
-              {cartTotal === 0 && (
-                <p className="text-red-500 text-xs mt-2">Set at least one cartridge &gt; 0 ml/acre</p>
+                  ))}
+                </div>
               )}
-              {cartTotal > 0 && (
-                <p className="text-brand-700 text-xs mt-2 bg-brand-50 px-3 py-1.5 rounded-lg">
-                  Total spray rate: {cartTotal} ml/acre · {(cartTotal * totalArea / 1000).toFixed(1)} L for {totalArea.toFixed(2)} acres
-                </p>
+
+              {/* Validation + summary */}
+              {!loadingChems && !chemsError && chemicals.length > 0 && (
+                <div className="mt-4">
+                  {state.selections.length === 0 ? (
+                    <p className="text-red-500 text-xs">Select at least one chemical to spray.</p>
+                  ) : state.selections.some((s) => n(s.ml_per_acre) <= 0) ? (
+                    <p className="text-red-500 text-xs">Every selected chemical needs a rate above 0 ml/acre.</p>
+                  ) : (
+                    <p className="text-brand-700 text-xs bg-brand-50 px-3 py-1.5 rounded-lg">
+                      {state.selections.length} chemical{state.selections.length > 1 ? 's' : ''} ·
+                      {' '}{totalMlPerAcre.toLocaleString('en-IN')} ml/acre of product for
+                      {' '}{totalArea.toFixed(2)} acres
+                    </p>
+                  )}
+                </div>
               )}
             </div>
+
+            {/* ── Live quote ── */}
+            <QuotePanel
+              quote={liveQuote}
+              rawQuote={quote}
+              loading={quoting}
+              failed={quoteFailed}
+              error={quoteErrObj}
+              hasSelections={state.selections.some((s) => n(s.ml_per_acre) > 0)}
+            />
           </div>
         )}
 
@@ -342,7 +634,7 @@ export default function BookServicePage() {
                     const active = state.selectedSlot === slot
                     // Simple heuristic: if job > 2h and slot is late, it likely spans multiple days
                     const isMultiDay = state.slotResponse!.t_req_breakdown.total_mins > 120
-                    
+
                     return (
                       <button key={slot}
                         type="button"
@@ -400,27 +692,43 @@ export default function BookServicePage() {
                   <span className="font-medium text-gray-900 text-right max-w-xs">{value}</span>
                 </div>
               ))}
-              
-              {/* Cartridge Details */}
+
+              {/* Chemical plan */}
               <div className="pt-2 border-t border-gray-100">
-                <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-3">Cartridge Configuration</p>
+                <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-3">Chemical Plan</p>
                 <div className="space-y-2">
-                  {CART_LABELS.map((label, i) => {
-                    const key = `cartridge_${i + 1}_ml_per_acre` as keyof CartridgeConfig
-                    const rate = state.cartridges[key]
-                    if (!rate) return null
-                    
-                    const totalMl = rate * totalArea
-                    const totalDisplay = totalMl >= 1000 
-                      ? `${(totalMl / 1000).toFixed(2)} L` 
+                  {state.selections.length === 0 && (
+                    <p className="text-xs text-gray-400">No chemicals selected.</p>
+                  )}
+                  {state.selections.map((sel, i) => {
+                    const c = chemById.get(sel.chemical_id)
+                    if (!c) return null
+                    const rate = n(sel.ml_per_acre)
+                    const line = liveQuote?.chemical_lines.find((l) => l.chemical_id === sel.chemical_id)
+                    const totalMl = line ? n(line.total_ml) : rate * totalArea
+                    const totalDisplay = totalMl >= 1000
+                      ? `${(totalMl / 1000).toFixed(2)} L`
                       : `${totalMl.toFixed(0)} ml`
-                      
+
                     return (
-                      <div key={label} className="flex justify-between items-center bg-white p-2 rounded-lg border border-gray-100">
-                        <span className="text-gray-600 font-medium">{label}</span>
-                        <div className="text-right">
+                      <div key={sel.chemical_id}
+                        className="flex justify-between items-start gap-3 bg-white p-2.5 rounded-lg border border-gray-100">
+                        <div className="min-w-0">
+                          <p className="text-gray-800 font-medium leading-tight">
+                            {c.chemical_name}
+                            {c.trade_name && <span className="text-gray-400 font-normal"> · {c.trade_name}</span>}
+                          </p>
+                          <p className="text-[10px] text-gray-400 mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span>{c.chemical_type}</span>
+                            {i < LEGACY_CARTRIDGE_SLOTS && <span>· Cartridge {i + 1}</span>}
+                            {c.is_pumpable === false && <span className="badge-orange">Hand pre-mix</span>}
+                            {outsideLabelRate(c, rate) && <span className="badge-yellow">Off-label rate</span>}
+                          </p>
+                        </div>
+                        <div className="text-right flex-shrink-0">
                           <p className="text-gray-900 font-bold">{totalDisplay}</p>
                           <p className="text-[10px] text-gray-400">{rate} ml/acre</p>
+                          {line && <p className="text-[10px] text-gray-500">{inr(line.line_cost)}</p>}
                         </div>
                       </div>
                     )
@@ -428,11 +736,68 @@ export default function BookServicePage() {
                 </div>
               </div>
 
+              {/* Quote breakdown */}
+              {liveQuote && (
+                <div className="pt-3 border-t border-gray-100 space-y-1.5 text-xs">
+                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">Job Quote</p>
+                  {[
+                    ['Spray volume', `${n(liveQuote.spray_volume_litres).toFixed(1)} L`],
+                    ['Tankfuls needed', `${liveQuote.tankfuls_needed} × ${n(liveQuote.tank_capacity_litres).toFixed(0)} L tank`],
+                    ['Refill trips', String(liveQuote.refill_trips)],
+                    ['Estimated flight time', `${n(liveQuote.estimated_minutes).toFixed(0)} min`],
+                    ['Service cost', inr(liveQuote.service_cost)],
+                    ['Chemicals', inr(liveQuote.chemical_cost)],
+                    [`GST (${n(liveQuote.gst_percent).toFixed(0)}%)`, inr(liveQuote.gst_amount)],
+                  ].map(([l, v]) => (
+                    <div key={l} className="flex justify-between">
+                      <span className="text-gray-500">{l}</span>
+                      <span className="font-medium text-gray-700">{v}</span>
+                    </div>
+                  ))}
+                  <div className="flex justify-between pt-1.5 border-t border-gray-100">
+                    <span className="text-gray-600 font-semibold">Quoted job total</span>
+                    <span className="font-bold text-gray-900">{inr(liveQuote.total_cost)}</span>
+                  </div>
+                </div>
+              )}
+
               <div className="pt-4 mt-2 border-t-2 border-brand-100 flex justify-between items-center">
                 <span className="font-bold text-gray-900 text-lg">Total Amount</span>
                 <span className="font-black text-brand-600 text-2xl">₹{state.slotResponse?.total_cost ?? '—'}</span>
               </div>
+              {liveQuote && state.slotResponse &&
+                Math.abs(n(state.slotResponse.total_cost) - n(liveQuote.total_cost)) > 1 && (
+                <p className="text-[11px] text-gray-500 flex items-start gap-1.5">
+                  <Info size={12} className="mt-0.5 flex-shrink-0" />
+                  The amount collected now is the per-acre service charge from the scheduler.
+                  The chemical lines above are recorded with the booking and dispensed by the
+                  station at the doses shown.
+                </p>
+              )}
             </div>
+
+            {handMixChems.length > 0 && (
+              <div className="bg-orange-50 border border-orange-200 text-orange-800 text-sm px-4 py-3 rounded-lg flex items-start gap-2">
+                <Hand size={15} className="mt-0.5 flex-shrink-0" />
+                <span>
+                  {handMixChems.map((c) => c.chemical_name).join(', ')}{' '}
+                  {handMixChems.length > 1 ? 'are dry formulations' : 'is a dry formulation'} —
+                  an operator pre-mixes {handMixChems.length > 1 ? 'them' : 'it'} by hand at the
+                  station, so this job needs staff present at fill time.
+                </span>
+              </div>
+            )}
+
+            {offLabelChems.length > 0 && (
+              <div className="bg-amber-50 border border-amber-200 text-amber-800 text-sm px-4 py-3 rounded-lg flex items-start gap-2">
+                <AlertTriangle size={15} className="mt-0.5 flex-shrink-0" />
+                <span>
+                  {offLabelChems.length === 1 ? 'One chemical is' : `${offLabelChems.length} chemicals are`}{' '}
+                  set outside the label rate ({offLabelChems.map((x) => x.chem.chemical_name).join(', ')}).
+                  You can proceed, but the dose will be sprayed exactly as entered.
+                </span>
+              </div>
+            )}
 
             <div className="bg-amber-50 text-amber-700 text-sm px-4 py-3 rounded-lg">
               You will be redirected to Razorpay to complete payment after clicking Pay Now.
@@ -458,6 +823,135 @@ export default function BookServicePage() {
               Next <ChevronRight size={16} />
             </button>
           )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── Quote panel ───────────────────────────────────────────────────────────────
+
+function QuotePanel({
+  quote, rawQuote, loading, failed, error, hasSelections,
+}: {
+  quote: Quote | null
+  rawQuote: Quote | undefined
+  loading: boolean
+  failed: boolean
+  error: unknown
+  hasSelections: boolean
+}) {
+  if (!hasSelections) {
+    return (
+      <div className="bg-gray-50 border border-gray-100 rounded-xl px-4 py-3 text-xs text-gray-500 flex items-center gap-2">
+        <Info size={14} /> Pick a chemical to see the volume, refills and price for this job.
+      </div>
+    )
+  }
+
+  if (failed) {
+    return (
+      <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 text-sm text-rose-700">
+        <p className="font-medium flex items-center gap-2">
+          <AlertTriangle size={14} /> Could not price this job
+        </p>
+        <p className="text-xs mt-1 text-rose-600">{supabaseErrorMsg(error, 'Please try again in a moment.')}</p>
+      </div>
+    )
+  }
+
+  if (rawQuote?.error) {
+    return (
+      <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-sm text-amber-800 flex items-start gap-2">
+        <AlertTriangle size={14} className="mt-0.5" /> <span>{rawQuote.error}</span>
+      </div>
+    )
+  }
+
+  if (!quote) {
+    return (
+      <div className="bg-gray-50 border border-gray-100 rounded-xl px-4 py-6 flex justify-center">
+        <Loader2 size={20} className="animate-spin text-brand-500" />
+      </div>
+    )
+  }
+
+  const tiles: Array<[string, string, string?]> = [
+    ['Area', `${n(quote.total_acres).toFixed(2)} ac`],
+    ['Spray volume', `${n(quote.spray_volume_litres).toFixed(1)} L`, 'water + chemical'],
+    ['Tankfuls', String(quote.tankfuls_needed), `${n(quote.tank_capacity_litres).toFixed(0)} L tank`],
+    ['Refill trips', String(quote.refill_trips)],
+    ['Est. time', `${n(quote.estimated_minutes).toFixed(0)} min`],
+  ]
+
+  return (
+    <div className="border border-gray-200 rounded-xl overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-2.5 bg-gray-50 border-b border-gray-100">
+        <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest flex items-center gap-1.5">
+          <Droplets size={12} /> Job Quote
+        </p>
+        {loading && <Loader2 size={13} className="animate-spin text-gray-400" />}
+      </div>
+
+      <div className="p-4 space-y-4">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {tiles.map(([label, value, sub]) => (
+            <div key={label} className="bg-gray-50 rounded-lg px-3 py-2 border border-gray-100">
+              <p className="text-[10px] text-gray-400 uppercase tracking-wide leading-tight">{label}</p>
+              <p className="text-sm font-bold text-gray-800 tabular-nums leading-tight mt-0.5">{value}</p>
+              {sub && <p className="text-[10px] text-gray-400 leading-tight mt-0.5">{sub}</p>}
+            </div>
+          ))}
+        </div>
+
+        {quote.refill_trips > 0 && (
+          <div className="bg-sky-50 border border-sky-200 rounded-lg px-3 py-2.5 text-xs text-sky-800 flex items-start gap-2">
+            <RotateCw size={13} className="mt-0.5 flex-shrink-0" />
+            <span>
+              The drone's tank holds {n(quote.tank_capacity_litres).toFixed(0)} L and this job needs{' '}
+              {n(quote.spray_volume_litres).toFixed(1)} L, so it will fly back to the base station{' '}
+              <strong>{quote.refill_trips} time{quote.refill_trips > 1 ? 's' : ''}</strong> to refill
+              and then carry on spraying from exactly the point where it stopped. Nothing gets
+              sprayed twice and nothing is missed.
+            </span>
+          </div>
+        )}
+
+        {quote.chemical_lines.length > 0 && (
+          <div className="space-y-1.5">
+            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Chemicals</p>
+            {quote.chemical_lines.map((l) => (
+              <div key={l.chemical_id} className="flex items-center justify-between text-xs gap-3">
+                <span className="text-gray-600 min-w-0 truncate">
+                  {l.chemical_name}
+                  {!l.within_label_rate && <span className="badge-yellow ml-1.5">Off-label</span>}
+                  {l.is_pumpable === false && <span className="badge-orange ml-1.5">Hand pre-mix</span>}
+                </span>
+                <span className="text-gray-500 flex-shrink-0 tabular-nums">
+                  {n(l.total_litres).toFixed(2)} L · <span className="font-medium text-gray-700">{inr(l.line_cost)}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="space-y-1 text-xs pt-1 border-t border-gray-100">
+          {[
+            ['Service', inr(quote.service_cost)],
+            ['Chemicals', inr(quote.chemical_cost)],
+            [`GST (${n(quote.gst_percent).toFixed(0)}%)`, inr(quote.gst_amount)],
+          ].map(([l, v]) => (
+            <div key={l} className="flex justify-between pt-1">
+              <span className="text-gray-500">{l}</span>
+              <span className="font-medium text-gray-700">{v}</span>
+            </div>
+          ))}
+          <div className="flex justify-between pt-2 mt-1 border-t border-gray-100">
+            <span className="font-bold text-gray-900 flex items-center gap-1.5">
+              <Clock size={13} className="text-gray-400" /> Quoted total
+            </span>
+            <span className="font-black text-brand-600 text-lg">{inr(quote.total_cost)}</span>
+          </div>
         </div>
       </div>
     </div>

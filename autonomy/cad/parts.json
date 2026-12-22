@@ -1,0 +1,458 @@
+{
+  "parameters": {
+    "ARM_ANGLES_DEG": [
+      -45.0,
+      45.0,
+      135.0,
+      225.0
+    ],
+    "ARM_NAMES": [
+      "front_right",
+      "rear_right",
+      "rear_left",
+      "front_left"
+    ],
+    "ARM_ROOT_RADIUS_MM": 170.0,
+    "ARM_TUBE_ID_MM": 42.0,
+    "ARM_TUBE_OD_MM": 48.0,
+    "BODY_CORNER_R_MM": 55.0,
+    "BODY_HEIGHT_MM": 180.0,
+    "BODY_LENGTH_MM": 460.0,
+    "BODY_WIDTH_MM": 400.0,
+    "BOOM_HEIGHT_MM": 212.0,
+    "BOOM_SPAN_MM": 1200.0,
+    "BOOM_TUBE_OD_MM": 32.0,
+    "CAMERA_BALL_R_MM": 48.0,
+    "CANOPY_HEIGHT_MM": 90.0,
+    "C_ALU": [
+      0.74,
+      0.76,
+      0.79
+    ],
+    "C_BELL": [
+      0.85,
+      0.58,
+      0.14
+    ],
+    "C_BODY": [
+      0.3,
+      0.32,
+      0.36
+    ],
+    "C_BOOM": [
+      0.7,
+      0.72,
+      0.75
+    ],
+    "C_CANOPY": [
+      0.2,
+      0.21,
+      0.24
+    ],
+    "C_CAP": [
+      0.92,
+      0.45,
+      0.09
+    ],
+    "C_CARBON": [
+      0.23,
+      0.23,
+      0.26
+    ],
+    "C_GPS": [
+      0.93,
+      0.93,
+      0.95
+    ],
+    "C_LENS": [
+      0.1,
+      0.11,
+      0.16
+    ],
+    "C_MOTOR": [
+      0.44,
+      0.46,
+      0.49
+    ],
+    "C_NOZZLE": [
+      0.12,
+      0.45,
+      0.82
+    ],
+    "C_PROP": [
+      0.17,
+      0.17,
+      0.19
+    ],
+    "C_PUMP": [
+      0.5,
+      0.52,
+      0.55
+    ],
+    "C_SKID": [
+      0.33,
+      0.34,
+      0.37
+    ],
+    "C_STATION": [
+      0.58,
+      0.6,
+      0.64
+    ],
+    "C_TANK": [
+      0.8,
+      0.86,
+      0.84
+    ],
+    "DIAGONAL_MM": 2000.0,
+    "FOLD_JOINT_LEN_MM": 86.0,
+    "FOLD_JOINT_OD_MM": 74.0,
+    "FOLD_JOINT_RADIUS_MM": 300.0,
+    "FOLD_PIN_OD_MM": 16.0,
+    "GIMBAL_YOKE_R_MM": 62.0,
+    "GPS_MAST_HEIGHT_MM": 150.0,
+    "GPS_MAST_OD_MM": 18.0,
+    "GPS_PUCK_OD_MM": 62.0,
+    "LEG_STRUT_OD_MM": 34.0,
+    "LEG_TOP_SPREAD_MM": 170.0,
+    "LEG_TRACK_MM": 900.0,
+    "LEG_WHEELBASE_MM": 1000.0,
+    "MOTOR_BELL_HEIGHT_MM": 14.0,
+    "MOTOR_HEIGHT_MM": 62.0,
+    "MOTOR_MOUNT_OD_MM": 104.0,
+    "MOTOR_MOUNT_THK_MM": 10.0,
+    "MOTOR_OD_MM": 86.0,
+    "NOZZLE_BODY_OD_MM": 26.0,
+    "NOZZLE_COUNT": 6,
+    "NOZZLE_DROP_MM": 52.0,
+    "PROP_BLADES": 2,
+    "PROP_DIAMETER_MM": 700.0,
+    "PROP_HUB_HEIGHT_MM": 22.0,
+    "PROP_HUB_OD_MM": 62.0,
+    "PROP_STATIONS": [
+      [
+        0.085,
+        56.0,
+        15.0,
+        24.0
+      ],
+      [
+        0.34,
+        88.0,
+        11.0,
+        15.0
+      ],
+      [
+        0.66,
+        76.0,
+        7.5,
+        9.0
+      ],
+      [
+        0.93,
+        42.0,
+        4.5,
+        5.5
+      ],
+      [
+        1.0,
+        12.0,
+        2.5,
+        4.5
+      ]
+    ],
+    "PUMP_HEIGHT_MM": 96.0,
+    "PUMP_OD_MM": 92.0,
+    "ROOF_BODIES": [
+      "Cut-Extrude1"
+    ],
+    "ROOF_HINGE_X_MM": 1050.0,
+    "ROOF_HINGE_Y_MM": 1488.9,
+    "ROOF_OPEN_DEG": 108.0,
+    "SKID_TUBE_OD_MM": 56.0,
+    "STATION_DECK_Y_MM": 1524.0,
+    "TANK_CORNER_R_MM": 75.0,
+    "TANK_GROUND_CLEARANCE_MM": 300.0,
+    "TANK_LENGTH_MM": 540.0,
+    "TANK_VOLUME_L": 30.0,
+    "TANK_WALL_MM": 4.0,
+    "TANK_WIDTH_MM": 380.0
+  },
+  "measured": {
+    "tank_cavity_volume_mm3": 30000000.0,
+    "tank_shell_volume_mm3": 2690499.1931151496,
+    "tank_internal_mm": [
+      380.0,
+      149.722,
+      540.0
+    ],
+    "tank_external_mm": [
+      388.0,
+      157.722,
+      548.0
+    ],
+    "motor_to_motor_diagonal_mm": 2000.0,
+    "prop_tip_to_tip_mm": 2114.2135623730946,
+    "part_count": 81,
+    "key_heights_mm": {
+      "ground": 0.0,
+      "skid_centreline": 28.0,
+      "boom_centreline": 212.0,
+      "tank_bottom": 300.0,
+      "tank_top": 457.721922464235,
+      "body_bottom": 449.721922464235,
+      "arm_centreline": 543.321922464235,
+      "prop_disc": 653.321922464235
+    },
+    "exports": {
+      "drone.step": 950826,
+      "drone.stl": 2480484,
+      "drone.glb": 1111372,
+      "drone_on_station.glb": 917240
+    },
+    "bbox_mm": [
+      -1028.76,
+      -7.08,
+      -881.25,
+      1028.76,
+      886.8,
+      881.25
+    ],
+    "bbox_brep_conservative_mm": [
+      -1022.62,
+      -0.0,
+      -947.26,
+      1022.62,
+      879.72,
+      947.26
+    ],
+    "station": {
+      "deck_top_y_mm": 1524.0,
+      "deck_size_mm": [
+        1400.0,
+        1400.0
+      ],
+      "bodies_above_deck": [
+        {
+          "body": "Cut-Extrude1_1_",
+          "x_mm": [
+            -1050.0,
+            0.0
+          ],
+          "z_mm": [
+            -900.0,
+            900.0
+          ],
+          "rises_above_deck_mm": 761.1,
+          "is_roof": true
+        },
+        {
+          "body": "Cut-Extrude1_2_",
+          "x_mm": [
+            -0.0,
+            1050.0
+          ],
+          "z_mm": [
+            -900.0,
+            900.0
+          ],
+          "rises_above_deck_mm": 761.1,
+          "is_roof": true
+        },
+        {
+          "body": "Revolve2",
+          "x_mm": [
+            328.7,
+            848.0
+          ],
+          "z_mm": [
+            328.7,
+            650.0
+          ],
+          "rises_above_deck_mm": 328.0,
+          "is_roof": false
+        },
+        {
+          "body": "LPattern1_1_",
+          "x_mm": [
+            328.7,
+            848.0
+          ],
+          "z_mm": [
+            5.7,
+            327.0
+          ],
+          "rises_above_deck_mm": 328.0,
+          "is_roof": false
+        },
+        {
+          "body": "LPattern1_2_",
+          "x_mm": [
+            328.7,
+            848.0
+          ],
+          "z_mm": [
+            -317.3,
+            4.0
+          ],
+          "rises_above_deck_mm": 328.0,
+          "is_roof": false
+        },
+        {
+          "body": "LPattern1_3_",
+          "x_mm": [
+            328.7,
+            848.0
+          ],
+          "z_mm": [
+            -640.3,
+            -319.0
+          ],
+          "rises_above_deck_mm": 328.0,
+          "is_roof": false
+        },
+        {
+          "body": "Mirror5_1_",
+          "x_mm": [
+            -848.0,
+            -328.7
+          ],
+          "z_mm": [
+            328.7,
+            650.0
+          ],
+          "rises_above_deck_mm": 328.0,
+          "is_roof": false
+        },
+        {
+          "body": "Mirror5_2_",
+          "x_mm": [
+            -848.0,
+            -328.7
+          ],
+          "z_mm": [
+            5.7,
+            327.0
+          ],
+          "rises_above_deck_mm": 328.0,
+          "is_roof": false
+        },
+        {
+          "body": "Mirror5_3_",
+          "x_mm": [
+            -848.0,
+            -328.7
+          ],
+          "z_mm": [
+            -317.3,
+            4.0
+          ],
+          "rises_above_deck_mm": 328.0,
+          "is_roof": false
+        },
+        {
+          "body": "Mirror5_4_",
+          "x_mm": [
+            -848.0,
+            -328.7
+          ],
+          "z_mm": [
+            -640.3,
+            -319.0
+          ],
+          "rises_above_deck_mm": 328.0,
+          "is_roof": false
+        }
+      ],
+      "drone_lifted_to_deck_mm": 1524.0,
+      "drone_footprint_mm": [
+        900.0,
+        1000.0
+      ],
+      "roof": "hide"
+    }
+  },
+  "parts": [
+    "spray_tank_30L_shell",
+    "tank_fill_pipe",
+    "tank_filler_port",
+    "tank_filler_cap",
+    "tank_drain_sump",
+    "centre_body",
+    "avionics_canopy",
+    "battery_pack",
+    "arm_front_right",
+    "fold_joint_front_right",
+    "fold_pin_front_right",
+    "motor_mount_front_right",
+    "motor_front_right",
+    "motor_bell_front_right",
+    "prop_front_right_hub",
+    "prop_front_right_blade1",
+    "prop_front_right_blade2",
+    "arm_rear_right",
+    "fold_joint_rear_right",
+    "fold_pin_rear_right",
+    "motor_mount_rear_right",
+    "motor_rear_right",
+    "motor_bell_rear_right",
+    "prop_rear_right_hub",
+    "prop_rear_right_blade1",
+    "prop_rear_right_blade2",
+    "arm_rear_left",
+    "fold_joint_rear_left",
+    "fold_pin_rear_left",
+    "motor_mount_rear_left",
+    "motor_rear_left",
+    "motor_bell_rear_left",
+    "prop_rear_left_hub",
+    "prop_rear_left_blade1",
+    "prop_rear_left_blade2",
+    "arm_front_left",
+    "fold_joint_front_left",
+    "fold_pin_front_left",
+    "motor_mount_front_left",
+    "motor_front_left",
+    "motor_bell_front_left",
+    "prop_front_left_hub",
+    "prop_front_left_blade1",
+    "prop_front_left_blade2",
+    "skid_right",
+    "leg_strut_right_fwd",
+    "leg_strut_right_aft",
+    "skid_cap_right_fwd",
+    "skid_cap_right_aft",
+    "skid_left",
+    "leg_strut_left_fwd",
+    "leg_strut_left_aft",
+    "skid_cap_left_fwd",
+    "skid_cap_left_aft",
+    "spray_boom",
+    "boom_feed_line",
+    "nozzle_body_1",
+    "nozzle_tip_1",
+    "nozzle_body_2",
+    "nozzle_tip_2",
+    "nozzle_body_3",
+    "nozzle_tip_3",
+    "nozzle_body_4",
+    "nozzle_tip_4",
+    "nozzle_body_5",
+    "nozzle_tip_5",
+    "nozzle_body_6",
+    "nozzle_tip_6",
+    "spray_pump",
+    "spray_pump_outlet",
+    "flow_meter",
+    "flow_meter_riser",
+    "gimbal_mast",
+    "gimbal_yoke",
+    "camera_body",
+    "camera_lens",
+    "gnss_mast_right",
+    "gnss_puck_right",
+    "gnss_mast_left",
+    "gnss_puck_left",
+    "obstacle_radar"
+  ]
+}

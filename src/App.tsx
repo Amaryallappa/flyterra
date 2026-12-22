@@ -38,6 +38,10 @@ import AdminBookingsPage   from '@/pages/admin/AdminBookingsPage'
 import FarmersPage         from '@/pages/admin/FarmersPage'
 import FarmerDetailPage    from '@/pages/admin/FarmerDetailPage'
 import MediaManagementPage from '@/pages/admin/MediaManagementPage'
+import ChemicalsPage        from '@/pages/admin/ChemicalsPage'
+import StationTanksPage     from '@/pages/admin/StationTanksPage'
+import DoseVerificationPage from '@/pages/admin/DoseVerificationPage'
+import DroneRulesPage       from '@/pages/admin/DroneRulesPage'
 
 function RoleGuard({ roles, children, loginPath = "/login" }: { roles: string[]; children: React.ReactNode, loginPath?: string }) {
   const { user, loading } = useAuth()
@@ -109,6 +113,10 @@ export default function App() {
             <Route path="bookings"          element={<AdminBookingsPage />} />
             <Route path="farmers"           element={<FarmersPage />} />
             <Route path="farmers/:id"       element={<FarmerDetailPage />} />
+            <Route path="chemicals"         element={<ChemicalsPage />} />
+            <Route path="tanks"             element={<StationTanksPage />} />
+            <Route path="verification"      element={<DoseVerificationPage />} />
+            <Route path="drone-rules"       element={<DroneRulesPage />} />
             <Route path="settings"          element={<SettingsPage />} />
           </Route>
 
