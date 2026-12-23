@@ -1,21 +1,13 @@
 [build]
   command   = "npm run build"
   publish   = "dist"
-  functions = "netlify/functions"
-
-[functions]
-  node_bundler = "esbuild"
-  included_files = ["node_modules/@supabase/**"]
 
 [build.environment]
   NODE_VERSION = "20"
-  SECRETS_SCAN_OMIT_KEYS = "VITE_SUPABASE_ANON_KEY,SUPABASE_URL,VITE_SOCKET_URL"
+  SECRETS_SCAN_OMIT_KEYS = "VITE_SUPABASE_ANON_KEY,VITE_SUPABASE_URL,VITE_SOCKET_URL"
 
-# Rewrite /api/* to Netlify serverless functions
-[[redirects]]
-  from   = "/api/*"
-  to     = "/.netlify/functions/:splat"
-  status = 200
+# There are no Netlify functions: the browser calls Supabase Edge Functions directly
+# (src/api/functions.ts).
 
 # SPA fallback — all unmatched routes → index.html
 [[redirects]]

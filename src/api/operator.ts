@@ -1,21 +1,14 @@
 /**
- * Operator API — uses Supabase client for reads, Netlify functions for service-role writes.
+ * Operator API — uses Supabase client for reads, Edge Functions for staff writes.
  */
 import { istDays, istToday } from '@/utils/istRange'
+import { fetchFunction } from './functions'
 import { supabase } from './supabase'
 
 // ── Auth helper ───────────────────────────────────────────────────────────────
 
-async function authPost(url: string, body: Record<string, unknown>) {
-  const { data: { session } } = await supabase.auth.getSession()
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${session?.access_token ?? ''}`,
-    },
-    body: JSON.stringify(body),
-  })
+async function authPost(endpoint: string, body: Record<string, unknown>) {
+  const res = await fetchFunction(endpoint, { body })
   const json = await res.json()
   if (!res.ok) throw new Error(json.error || json.detail || 'Request failed')
   return json
@@ -75,7 +68,7 @@ export const operatorApi = {
   },
 
   /** Upload three generated `.waypoints` documents and verify the field in one
-   *  go. Same storage layout and same `/api/operator-actions` call as the manual
+   *  go. Same storage layout and same `operator-actions` call as the manual
    *  upload path — only the bytes differ, because the planner wrote them. */
   verifyFieldWithGeneratedMissions: async (
     fieldId: number,
@@ -104,7 +97,7 @@ export const operatorApi = {
       patch[colMap[key]] = path
     }
 
-    return authPost('/api/operator-actions', {
+    return authPost('operator-actions', {
       action: 'verify_field', field_id: fieldId, station_id: stationId, ...patch,
     })
   },
@@ -146,8 +139,8 @@ export const operatorApi = {
       }
     }
 
-    // 2. Call Netlify function with the paths and station_id
-    return authPost('/api/operator-actions', { 
+    // 2. Call Edge Function with the paths and station_id
+    return authPost('operator-actions', { 
       action: 'verify_field', 
       field_id: fieldId, 
       station_id: stationId,
@@ -299,7 +292,7 @@ export const operatorApi = {
   },
 
   confirmBooking: (bookingId: number) =>
-    authPost('/api/operator-actions', { action: 'confirm_booking', booking_id: bookingId }),
+    authPost('operator-actions', { action: 'confirm_booking', booking_id: bookingId }),
 
   releaseHold: async (bookingId: number) => {
     const { error } = await supabase
@@ -312,7 +305,7 @@ export const operatorApi = {
   },
 
   launchBooking: (bookingId: number) =>
-    authPost('/api/operations-launch', { booking_id: bookingId }),
+    authPost('operations-launch', { booking_id: bookingId }),
 
   getBookingOperations: async (bookingId: number) => {
     const { data: booking, error: bErr } = await supabase
@@ -366,10 +359,10 @@ export const operatorApi = {
   },
 
   completeBooking: (bookingId: number) =>
-    authPost('/api/operator-actions', { action: 'complete_booking', booking_id: bookingId }),
+    authPost('operator-actions', { action: 'complete_booking', booking_id: bookingId }),
 
   abortBooking: (bookingId: number) =>
-    authPost('/api/operator-actions', { action: 'abort_booking', booking_id: bookingId }),
+    authPost('operator-actions', { action: 'abort_booking', booking_id: bookingId }),
 
   // ── Drones ───────────────────────────────────────────────────────────────
 

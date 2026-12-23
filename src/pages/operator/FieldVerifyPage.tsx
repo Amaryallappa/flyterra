@@ -5,7 +5,7 @@
  * files produced elsewhere, or let the built-in planner build them from the
  * stored boundary: a boustrophedon coverage path plus the base↔field transits,
  * written as QGC WPL 110 into the `missions` bucket and committed through
- * `/api/operator-actions` `verify_field`.
+ * `operator-actions` `verify_field`.
  *
  * The planner exists because the missions already stored for this customer have
  * two faults: the spray legs fly at 100 m while the transits are at 2 m (exactly

@@ -1,23 +1,16 @@
 /**
- * Admin API — uses Supabase client for reads, Netlify functions for service-role writes.
+ * Admin API — uses Supabase client for reads, Edge Functions for service-role writes.
  * All mutation helpers use the same auth pattern as OperatorsPage.adminPost():
  *   fetch(url) + Authorization: Bearer <supabase session token>
  */
 import { isInRange, istDate, istThisMonth, istThisWeek, istToday, type TimeRange } from '@/utils/istRange'
+import { fetchFunction } from './functions'
 import { supabase } from './supabase'
 
 // ── Auth helper ───────────────────────────────────────────────────────────────
 
 async function authPost(endpoint: string, body: any) {
-  const { data: { session } } = await supabase.auth.getSession()
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${session?.access_token}`,
-    },
-    body: JSON.stringify(body),
-  })
+  const res = await fetchFunction(endpoint, { body })
   
   const text = await res.text()
   let data: any
@@ -413,10 +406,10 @@ export const adminApi = {
   },
 
   createOperator: (d: unknown) =>
-    authPost('/api/admin-users', { action: 'create', ...(d as Record<string, unknown>) }),
+    authPost('admin-users', { action: 'create', ...(d as Record<string, unknown>) }),
 
   assignOperator: (d: { operator_id: string; station_id: number | null }) =>
-    authPost('/api/admin-users', { action: 'update',
+    authPost('admin-users', { action: 'update',
       id: d.operator_id,
       assigned_base_station_id: d.station_id }),
 
@@ -424,10 +417,10 @@ export const adminApi = {
     full_name?: string; mobile_number?: string; email?: string | null
     address?: string | null; assigned_base_station_id?: number | null
     password?: string
-  }) => authPost('/api/admin-users', { action: 'update', id, ...d }),
+  }) => authPost('admin-users', { action: 'update', id, ...d }),
 
   deleteOperator: (id: string) =>
-    authPost('/api/admin-users', { action: 'delete', id }),
+    authPost('admin-users', { action: 'delete', id }),
 
   // ── Bookings ──────────────────────────────────────────────────────────────
 

@@ -1,24 +1,8 @@
 /**
  * Error formatting for every data call in the app.
  *
- * This file used to hold an axios instance pointed at a FastAPI backend, with a
- * refresh-token interceptor against `POST /api/v1/auth/refresh`. None of that is
- * live any more:
- *
- *   - the axios instance was imported by nothing;
- *   - `/api/v1/auth/refresh` is not served by anything in this repo;
- *   - `setAuth` / `clearAuth` were never called — Supabase keeps its own session;
- *   - the base URL came from `localStorage['drone_backend_url']`, a key the app
- *     never writes, read once at module load. Anything able to set that key in a
- *     user's browser would have silently redirected every request.
- *
- * So it is gone. What stayed is `apiErrorMsg`, which seven pages import — and it
- * was quietly broken: it only understood FastAPI's `response.data.detail` shape,
- * which neither Supabase nor the Netlify functions produce, so it returned its
- * generic fallback every single time. A farmer whose field failed to save was
- * told "Failed to add field" and never the reason.
- *
- * It now understands the error shapes this app actually throws.
+ * Understands the shapes this app actually throws: Supabase errors, the
+ * `{ error }` / `{ detail }` bodies the Edge Functions return, and plain Errors.
  */
 
 /** Postgres / PostgREST codes worth translating into something a user can act on. */
@@ -62,7 +46,7 @@ function firstString(...candidates: unknown[]): string | null {
  *
  * Handles, in order: plain strings; Supabase `PostgrestError` and `AuthError`
  * (`{ message, code, details, hint }`); the `{ error }` / `{ detail }` bodies
- * the Netlify functions return; FastAPI's `detail` array, in case any of it is
+ * the Edge Functions return; FastAPI's `detail` array, in case any of it is
  * still reachable; and a plain `Error`. Falls back to `fallback` only when there
  * genuinely is nothing to say.
  */
@@ -76,7 +60,7 @@ export function apiErrorMsg(err: unknown, fallback = 'Something went wrong'): st
   const code = firstString(e.code, e.error_code, e.status?.toString?.())
   if (code && FRIENDLY_BY_CODE[code]) return FRIENDLY_BY_CODE[code]
 
-  // Netlify function bodies, already parsed by the caller.
+  // Edge Function bodies, already parsed by the caller.
   const direct = firstString(
     e.message,
     e.error_description,

@@ -1,6 +1,7 @@
 /**
- * Bookings API — uses Supabase client for reads, Netlify functions for creates.
+ * Bookings API — uses Supabase client for reads, Edge Functions for slots, quotes and payment.
  */
+import { fetchFunction } from './functions'
 import { supabase } from './supabase'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -33,7 +34,7 @@ export interface SlotResponse {
   drones_at_station?: number
 }
 
-/** `/api/booking-slots` answers 409 when the fields cannot be scheduled at all,
+/** `booking-slots` answers 409 when the fields cannot be scheduled at all,
  *  with the facts needed to explain why. Thrown as this, rather than a bare
  *  Error, so the wizard can show the right panel instead of a red toast. */
 export class SlotUnavailableError extends Error {
@@ -135,9 +136,9 @@ export interface BookingDetail {
 
 export const bookingsApi = {
   getSlots: async (params: { field_ids: number[]; date: string }): Promise<SlotResponse> => {
-    const res = await fetch(
-      `/api/booking-slots?field_ids=${params.field_ids.join(',')}&date=${params.date}`,
-    )
+    const res = await fetchFunction('booking-slots', {
+      query: { field_ids: params.field_ids.join(','), date: params.date },
+    })
     if (!res.ok) {
       const json = await res.json().catch(() => ({} as Record<string, unknown>))
       if (res.status === 409) {
@@ -161,13 +162,8 @@ export const bookingsApi = {
     const { data: { session } } = await supabase.auth.getSession()
     if (!session) throw new Error('Not authenticated')
 
-    const res = await fetch('/api/booking-create', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${session.access_token}`,
-      },
-      body: JSON.stringify({
+    const res = await fetchFunction('booking-create', {
+      body: {
         farmer_id: session.user.id,
         ...payload,
         cartridge_config: {
@@ -177,7 +173,7 @@ export const bookingsApi = {
           c4_ml_per_acre: payload.cartridge_config.cartridge_4_ml_per_acre,
           c5_ml_per_acre: payload.cartridge_config.cartridge_5_ml_per_acre,
         },
-      }),
+      },
     })
     const json = await res.json()
     if (!res.ok) throw new Error(json.detail || 'Failed to create booking')
@@ -188,14 +184,8 @@ export const bookingsApi = {
     razorpayData: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string },
     bookingDetails: any
   ) => {
-    const { data: { session } } = await supabase.auth.getSession()
-    const res = await fetch('/api/booking-verify-payment', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${session?.access_token}`,
-      },
-      body: JSON.stringify({ ...razorpayData, booking_details: bookingDetails }),
+    const res = await fetchFunction('booking-verify-payment', {
+      body: { ...razorpayData, booking_details: bookingDetails },
     })
     const json = await res.json()
     if (!res.ok) throw new Error(json.detail || 'Payment verification failed')

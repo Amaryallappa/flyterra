@@ -16,9 +16,10 @@
  *
  * Reads go straight to Supabase — `find_station_for_point` is SECURITY DEFINER
  * and granted to `authenticated`, and both views are `security_invoker` so RLS
- * still applies. Writes go through the `coverage-admin` Netlify function, which
+ * still applies. Writes go through the `coverage-admin` Edge Function, which
  * runs with the service key and checks the caller is an Admin itself.
  */
+import { fetchFunction } from './functions'
 import { supabase } from './supabase'
 
 /* ------------------------------------------------------------------ types */
@@ -149,17 +150,7 @@ function unwrap<T>(res: { data: T | null; error: { message: string } | null }): 
 }
 
 async function postAdmin<T>(action: string, payload: Record<string, unknown>): Promise<T> {
-  const { data: { session } } = await supabase.auth.getSession()
-  if (!session) throw new Error('Not authenticated')
-
-  const res = await fetch('/api/coverage-admin', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${session.access_token}`,
-    },
-    body: JSON.stringify({ action, ...payload }),
-  })
+  const res = await fetchFunction('coverage-admin', { body: { action, ...payload } })
   const json = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(json.detail || json.error || `coverage-admin ${action} failed`)
   return json as T

@@ -7,6 +7,7 @@ import { Eye, EyeOff, Mail, Phone, User, AlertCircle, Check } from 'lucide-react
 import toast from 'react-hot-toast'
 import { useAuth } from '@/contexts/AuthContext'
 import { apiErrorMsg } from '@/api/client'
+import { fetchFunction } from '@/api/functions'
 import { formatMobileNumber, MOBILE_REGEX } from '@/utils/format'
 import { AuthShell } from './AuthShell'
 import { Button } from '@/components/ui/Button'
@@ -66,15 +67,13 @@ export default function RegisterPage() {
   const onSubmit = async (data: Form) => {
     setFormError(null)
     try {
-      const res = await fetch('/api/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const res = await fetchFunction('register', {
+        body: {
           email: data.email.trim(),
           password: data.password,
           full_name: data.full_name.trim(),
           mobile_number: data.mobile_number,
-        }),
+        },
       })
 
       // A non-JSON body here means the function did not run at all (a 404 from
