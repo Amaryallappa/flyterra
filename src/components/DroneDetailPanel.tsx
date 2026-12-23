@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Monitor, X, WifiOff, Loader2 } from 'lucide-react'
+import { Monitor, X, WifiOff, Loader2, Wifi } from 'lucide-react'
+import { telemetryApi, ageMs, ageText, STALE_HEARTBEAT_MS } from '@/api/telemetry'
 import { supabase } from '@/api/supabase'
 import { ErrorState, IconButton } from '@/components/ui'
 import { formatDateIST, formatDateTimeIST, formatTimeIST } from '@/utils/format'
@@ -137,6 +138,16 @@ export default function DroneDetailPanel({
     refetchInterval: 3_000,
   })
 
+  // The live row: written every couple of seconds whenever the drone program
+  // runs, on the pad as well as in the air. Flight logs exist only in flight.
+  const { data: live } = useQuery({
+    queryKey: ['drone-state', drone.drone_id],
+    queryFn: () => telemetryApi.getDroneState(drone.drone_id),
+    refetchInterval: 3_000,
+  })
+  const age = ageMs(live?.last_heartbeat)
+  const online = !!live?.online && age != null && age < STALE_HEARTBEAT_MS
+
   return (
     <div className="bg-white rounded-xl border border-gray-200 shadow-lg overflow-hidden mt-4">
 
@@ -157,11 +168,15 @@ export default function DroneDetailPanel({
           ) : (
             <span className="text-xs text-gray-500">Checked {formatTimeIST(dataUpdatedAt, { seconds: true })}</span>
           ))}
-          {log === null && (
-            <span className="flex items-center gap-1 text-xs text-gray-400">
-              <WifiOff size={11} /> No data
+          {live !== undefined && (online ? (
+            <span className="flex items-center gap-1 text-xs text-emerald-700">
+              <Wifi size={11} /> Online · {ageText(age)}
             </span>
-          )}
+          ) : (
+            <span className="flex items-center gap-1 text-xs text-gray-400">
+              <WifiOff size={11} /> {live ? `Offline · last seen ${ageText(age)}` : 'Never connected'}
+            </span>
+          ))}
         </div>
 
         <div className="flex items-center gap-2">
@@ -210,17 +225,49 @@ export default function DroneDetailPanel({
         </dl>
       </div>
 
-      {/* ── Telemetry boxes ── */}
+      {/* ── Live now (drone_state) ── */}
+      <div className="px-4 py-4 border-b border-gray-100">
+        <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-widest mb-3">
+          Live now
+          <span className="ml-2 font-normal normal-case text-gray-300">· from the drone, checked every 3 seconds</span>
+        </p>
+        {!live ? (
+          <div className="text-sm text-gray-400 py-2">
+            This drone has never connected. Switch on its computer (or start the simulation) and it appears here.
+          </div>
+        ) : (
+          <div className={`flex flex-wrap gap-2 ${online ? '' : 'opacity-60'}`}>
+            <TelBox label="Status"    value={online ? 'Online' : 'Offline'} warn={!online} />
+            <TelBox label="Phase"     value={live.phase ?? '—'} />
+            <TelBox label="Mode"      value={live.flight_mode ?? '—'} />
+            <TelBox label="Armed"     value={live.armed ? 'ARMED' : 'Disarmed'} warn={live.armed} />
+            <TelBox label="Spraying"  value={live.spraying ? 'ON' : 'Off'} />
+            <TelBox label="GPS Lat"   value={fmt(live.gps_lat, 6)} />
+            <TelBox label="GPS Lng"   value={fmt(live.gps_lng, 6)} />
+            <TelBox label="Alt (m)"   value={fmt(live.altitude_m)} />
+            <TelBox label="Speed"     value={fmt(live.groundspeed_mps)} sub="m/s" />
+            <TelBox label="Heading"   value={live.heading_deg != null ? `${Math.round(live.heading_deg)}°` : '—'} />
+            <TelBox label="Battery"   value={live.battery_pct != null ? `${Math.round(live.battery_pct)}%` : '—'} warn={(live.battery_pct ?? 100) < 25} />
+            <TelBox label="Voltage"   value={fmt(live.battery_v, 1)} sub="V" />
+            <TelBox label="Tank"      value={fmt(live.tank_level_l, 1)} sub="L" />
+            <TelBox label="GPS Sats"  value={live.gps_sats != null ? String(live.gps_sats) : '—'} />
+            <TelBox label="Waypoint"  value={live.wp_seq != null ? `${live.wp_seq}${live.wp_total ? ' / ' + live.wp_total : ''}` : '—'} />
+            <TelBox label="Booking"   value={live.booking_id != null ? `#${live.booking_id}` : '—'} />
+          </div>
+        )}
+      </div>
+
+      {/* ── Last flight record (drone_flight_logs) ── */}
       <div className="px-4 py-4">
         <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-widest mb-3">
-          Live Telemetry
-          <span className="ml-2 font-normal normal-case text-gray-300">· latest record, checked every 3 seconds</span>
+          Last flight record
+          <span className="ml-2 font-normal normal-case text-gray-300">· full detail, written while the drone flies</span>
         </p>
 
         {isError && !log ? (
-          <ErrorState compact title="We could not load the telemetry" error={error} onRetry={() => refetch()} />
+          <ErrorState compact title="We could not load the flight record" error={error} onRetry={() => refetch()} />
         ) : !log && !isLoading ? (
-          <div className="text-sm text-gray-400 py-2">No flight log data for this drone yet.</div>
+          <div className="text-sm text-gray-400 py-2">This drone has not flown yet. Its flight details appear here from its first flight.</div>
         ) : (
           <div className="flex flex-wrap gap-2">
 
