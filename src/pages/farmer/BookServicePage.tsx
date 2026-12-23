@@ -11,7 +11,7 @@ import {
 import { useNavigate, Navigate, Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { apiErrorMsg } from '@/api/client'
-import { supabaseErrorMsg } from '@/api/supabase'
+import { supabase, supabaseErrorMsg } from '@/api/supabase'
 import {
   CheckCircle2, ChevronRight, ChevronLeft, Loader2, FlaskConical,
   AlertTriangle, Info, Droplets, RotateCw, Clock, Hand, Radio,
@@ -152,10 +152,29 @@ export default function BookServicePage() {
     [allFields],
   )
 
+  // The station comes from the selected fields (all fields in a booking must
+  // belong to one station) until the slot lookup confirms it at step 2.
+  const stationIdForQuote = useMemo(() => {
+    const f = verifiedFields.find((x: Field) => state.selectedFields.includes(x.field_id))
+    return state.station_id ?? f?.station_id ?? null
+  }, [verifiedFields, state.selectedFields, state.station_id])
+
+  // Only what is loaded in this station's tanks can be sprayed from it.
+  const { data: loadedIds, isLoading: loadingLoaded } = useQuery({
+    queryKey: ['station-loaded-chemicals', stationIdForQuote],
+    enabled: stationIdForQuote != null,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('station_loaded_chemicals', { p_station_id: stationIdForQuote })
+      if (error) throw error
+      return new Set(((data ?? []) as Array<number | string>).map(Number))
+    },
+    staleTime: 60_000,
+  })
+
   // ── Chemical catalogue ──────────────────────────────────────────────────
   const {
-    data: chemicals = [],
-    isLoading: loadingChems,
+    data: allChemicals = [],
+    isLoading: loadingCatalogue,
     isError: chemsError,
     error: chemsErrObj,
     refetch: refetchChems,
@@ -164,6 +183,11 @@ export default function BookServicePage() {
     queryFn: () => chemicalsApi.list(),
     staleTime: 5 * 60_000,
   })
+  const loadingChems = loadingCatalogue || (stationIdForQuote != null && loadingLoaded)
+  const chemicals = useMemo(
+    () => (loadedIds ? allChemicals.filter((c) => loadedIds.has(Number(c.chemical_id))) : []),
+    [allChemicals, loadedIds],
+  )
 
   const chemById = useMemo(() => {
     const m = new Map<number, Chemical>()
@@ -183,12 +207,6 @@ export default function BookServicePage() {
     return [...known, ...rest].map((t) => [t, byType.get(t)!] as const)
   }, [chemicals])
 
-  // The station comes from the selected fields (all fields in a booking must
-  // belong to one station) until the slot lookup confirms it at step 2.
-  const stationIdForQuote = useMemo(() => {
-    const f = verifiedFields.find((x: Field) => state.selectedFields.includes(x.field_id))
-    return state.station_id ?? f?.station_id ?? null
-  }, [verifiedFields, state.selectedFields, state.station_id])
 
   // ── Live quote ──────────────────────────────────────────────────────────
   const quoteInput = useDebounced(
@@ -584,7 +602,7 @@ export default function BookServicePage() {
                 </div>
               ) : chemicals.length === 0 ? (
                 <div className="text-center py-10 text-gray-400 text-sm">
-                  <p>No chemicals are available in the catalogue yet.</p>
+                  <p>No chemicals are loaded at the base station that serves this field.</p>
                   <p className="mt-1">Contact HecTerra support before booking.</p>
                 </div>
               ) : (
