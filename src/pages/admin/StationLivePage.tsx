@@ -12,6 +12,7 @@ import { useParams, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { MapContainer, Polygon, Polyline, Marker, Popup, useMap } from 'react-leaflet'
 import { DroneCamera } from '@/components/DroneCamera'
+import { DroneRecordings } from '@/components/DroneRecordings'
 import { SatelliteTiles } from '@/components/SatelliteTiles'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -714,6 +715,11 @@ export default function StationLivePage() {
             {droneMeta && (
               <div className="mt-4 h-64">
                 <DroneCamera droneId={droneMeta.drone_id} serial={droneMeta.drone_serial_no} />
+              </div>
+            )}
+            {droneMeta && (
+              <div className="mt-4">
+                <DroneRecordings droneId={droneMeta.drone_id} />
               </div>
             )}
           </div>

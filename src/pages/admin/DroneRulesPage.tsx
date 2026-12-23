@@ -106,6 +106,8 @@ function validateRules(f: RulesForm): string | null {
     const v = Number(f[key])
     if (!Number.isInteger(v)) return `${label} must be a whole percentage.`
   }
+  if (Number(f.rtl_battery_pct) >= Number(f.min_battery_pct_takeoff))
+    return `Return-home battery (${f.rtl_battery_pct}%) must be lower than the battery needed to take off (${f.min_battery_pct_takeoff}%).`
   return null
 }
 
@@ -362,10 +364,10 @@ export default function DroneRulesPage() {
         <Section icon={ShieldCheck} title="Safety"
           hint="The envelope the drone refuses to fly outside of.">
           <div className="grid sm:grid-cols-3 gap-4">
-            <Field label="Minimum battery to take off" unit="%" hint="Below this it will not launch.">
+            <Field label="Minimum battery to take off" unit="%" hint="Before every flight. Below this the drone waits on the pad to charge, and does not take off.">
               <input {...rulesForm.register('min_battery_pct_takeoff')} type="number" step="1" className={inputCls} />
             </Field>
-            <Field label="Return-to-launch battery" unit="%" hint="Breaks off the job and flies home.">
+            <Field label="Return-to-launch battery" unit="%" hint="In the air, at this level the drone stops spraying, marks the spot, flies home, gets a charged battery and comes back to the same spot.">
               <input {...rulesForm.register('rtl_battery_pct')} type="number" step="1" className={inputCls} />
             </Field>
             <Field label="Maximum wind" unit="m/s" hint="Above this, spray drift is unacceptable.">
@@ -387,8 +389,7 @@ export default function DroneRulesPage() {
               <AlertTriangle size={13} className="mt-0.5 shrink-0" />
               The return-to-launch threshold ({num(w.rtl_battery_pct)}%) is not below the take-off
               minimum ({num(w.min_battery_pct_takeoff)}%), so a drone could be cleared to launch and
-              immediately want to come home. The database allows this; it is almost certainly not
-              what you meant.
+              immediately want to come home. Lower it before saving.
             </p>
           )}
 
