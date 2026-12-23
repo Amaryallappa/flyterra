@@ -1,73 +1,78 @@
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
-import { adminApi } from '@/api/admin'
-import { Loader2, ChevronRight, Wallet } from 'lucide-react'
-import { format } from 'date-fns'
+import { Link, useNavigate } from 'react-router-dom'
+import { ChevronRight, Tractor } from 'lucide-react'
+import { adminApi, type FarmerRow } from '@/api/admin'
+import { EmptyState, ErrorState, Table, TableSkeleton } from '@/components/ui'
+import { formatDateIST } from '@/utils/format'
 
-interface FarmerUser {
-  account_id: number
-  full_name?: string
-  mobile_number?: string
-  is_active: boolean
-  created_at: string
+const detailUrl = (f: FarmerRow) => `/admin/farmers/${f.farmer_id}`
+const nameOf = (f: FarmerRow) => f.full_name || 'No name given'
+
+function ActiveBadge({ active }: { active: boolean }) {
+  return <span className={active ? 'badge-green' : 'badge-gray'}>{active ? 'Active' : 'Inactive'}</span>
 }
 
 export default function FarmersPage() {
   const navigate = useNavigate()
-  const { data: farmers = [], isLoading } = useQuery<FarmerUser[]>({
+  const { data: farmers, isLoading, error, refetch } = useQuery({
     queryKey: ['admin-farmers'],
-    queryFn: () => adminApi.listUsers({ role: 'Farmer' }),
+    queryFn: adminApi.listFarmers,
   })
-
-  if (isLoading) return (
-    <div className="flex justify-center py-20">
-      <Loader2 size={24} className="animate-spin text-brand-500" />
-    </div>
-  )
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Farmers ({farmers.length})</h1>
+        <h1 className="text-2xl font-bold text-gray-900">Farmers{farmers && ` (${farmers.length})`}</h1>
         <p className="text-gray-500 text-sm">Select a farmer to view bookings, wallet, and fields.</p>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm bg-white rounded-xl border border-gray-100 overflow-hidden">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr>
-              {['ID', 'Name', 'Mobile', 'Joined', 'Status', ''].map((h) => (
-                <th key={h} className="px-4 py-3 text-left font-medium text-xs uppercase">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-50">
-            {farmers.map((f: FarmerUser) => (
-              <tr
-                key={f.account_id}
-                className="hover:bg-gray-50 cursor-pointer"
-                onClick={() => navigate(`/admin/farmers/${f.account_id}`)}
-              >
-                <td className="px-4 py-3 font-mono text-gray-400">#{f.account_id}</td>
-                <td className="px-4 py-3 font-medium">{f.full_name ?? '—'}</td>
-                <td className="px-4 py-3 text-gray-500">{f.mobile_number ?? '—'}</td>
-                <td className="px-4 py-3 text-gray-500">{format(new Date(f.created_at), 'MMM d, yyyy')}</td>
-                <td className="px-4 py-3">
-                  <span className={f.is_active ? 'badge-green' : 'badge-gray'}>
-                    {f.is_active ? 'Active' : 'Inactive'}
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-gray-400">
-                  <ChevronRight size={16} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {farmers.length === 0 && (
-          <div className="card text-center py-16 text-gray-400 mt-4">No farmers registered yet</div>
-        )}
-      </div>
+      {isLoading ? <TableSkeleton cols={4} /> : !farmers ? (
+        <ErrorState title="We could not load the farmers" error={error} onRetry={() => refetch()} />
+      ) : farmers.length === 0 ? (
+        <EmptyState icon={Tractor} title="No farmers yet" description="Farmers appear here as soon as they register." />
+      ) : (
+        <>
+          <Table.CardList items={farmers} getKey={(f) => f.farmer_id} render={(f) => (
+            <Link to={detailUrl(f)} className="flex items-center gap-3">
+              <div className="flex-1 min-w-0">
+                <p className="font-medium text-gray-900 truncate">{nameOf(f)}</p>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {f.mobile_number || 'No mobile number'} · Joined {formatDateIST(f.created_at)}
+                </p>
+              </div>
+              <ActiveBadge active={f.is_active} />
+              <ChevronRight size={16} className="text-gray-400 flex-shrink-0" aria-hidden />
+            </Link>
+          )} />
+
+          <Table className="hidden sm:block">
+            <Table.Root>
+              <Table.Head>
+                <tr>
+                  <Table.HeaderCell sticky>Name</Table.HeaderCell>
+                  <Table.HeaderCell>Mobile</Table.HeaderCell>
+                  <Table.HeaderCell>Joined</Table.HeaderCell>
+                  <Table.HeaderCell>Status</Table.HeaderCell>
+                  <Table.HeaderCell><span className="sr-only">Open</span></Table.HeaderCell>
+                </tr>
+              </Table.Head>
+              <Table.Body>
+                {farmers.map((f) => (
+                  <Table.Row key={f.farmer_id} className="cursor-pointer" onClick={() => navigate(detailUrl(f))}>
+                    <Table.Cell sticky className="font-medium">
+                      <Link to={detailUrl(f)} onClick={(e) => e.stopPropagation()}>{nameOf(f)}</Link>
+                    </Table.Cell>
+                    <Table.Cell>{f.mobile_number || '—'}</Table.Cell>
+                    <Table.Cell className="whitespace-nowrap">{formatDateIST(f.created_at)}</Table.Cell>
+                    <Table.Cell><ActiveBadge active={f.is_active} /></Table.Cell>
+                    <Table.Cell className="text-gray-400"><ChevronRight size={16} aria-hidden /></Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Root>
+          </Table>
+        </>
+      )}
     </div>
   )
 }

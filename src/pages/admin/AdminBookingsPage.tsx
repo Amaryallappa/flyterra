@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { adminApi } from '@/api/admin'
-import { Loader2, PauseCircle, XCircle, PlayCircle, X, CalendarDays, Filter, Calendar, ExternalLink, Info, ChevronRight } from 'lucide-react'
+import { adminApi, readBookingNotes } from '@/api/admin'
+import { PauseCircle, XCircle, PlayCircle, X, CalendarDays, Filter, Calendar, ExternalLink, ChevronRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { apiErrorMsg } from '@/api/client'
-import { format } from 'date-fns'
+import { EmptyState, ErrorState, Table, TableSkeleton } from '@/components/ui'
+import { formatAcres, formatDateTimeIST, formatINR, formatTimeRangeIST } from '@/utils/format'
 
 interface Booking {
   booking_id: number
@@ -36,12 +37,8 @@ const STATUS_COLORS: Record<string, string> = {
 
 const ALL_STATUSES = ['Pending', 'Confirmed', 'In_Progress', 'On_Hold', 'Completed', 'Cancelled']
 
-function fmt(iso: string) {
-  try {
-    return format(new Date(iso), 'd MMM yyyy, hh:mm a').toLowerCase()
-  } catch {
-    return '—'
-  }
+function StatusBadge({ status }: { status: string }) {
+  return <span className={STATUS_COLORS[status] ?? 'badge-yellow'}>{status.replace('_', ' ')}</span>
 }
 
 function ActionModal({
@@ -56,7 +53,7 @@ function ActionModal({
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4">
         <div className="flex justify-between items-center">
           <h2 className="font-bold text-gray-900">{title}</h2>
-          <button onClick={onClose}><X size={18} className="text-gray-400 hover:text-gray-600" /></button>
+          <button onClick={onClose} aria-label="Close"><X size={18} className="text-gray-400 hover:text-gray-600" /></button>
         </div>
         {withReason && (
           <div>
@@ -81,12 +78,7 @@ function ActionModal({
 function BookingDetailsDrawer({ booking, onClose }: { booking: Booking; onClose: () => void }) {
   const bf = booking.booking_fields || []
   const config = booking.job_configurations?.[0]
-  const rzp = booking.notes ? (() => { 
-    try { 
-      const n = JSON.parse(booking.notes); 
-      return n?.razorpay_order_id ? n : null 
-    } catch { return null } 
-  })() : null
+  const { receipt, reason } = readBookingNotes(booking.notes)
 
   return (
     <div className="fixed inset-y-0 right-0 w-full max-w-md bg-white shadow-2xl z-[60] flex flex-col animate-in slide-in-from-right duration-300">
@@ -95,7 +87,7 @@ function BookingDetailsDrawer({ booking, onClose }: { booking: Booking; onClose:
           <h2 className="text-lg font-bold text-gray-900">Booking Details</h2>
           <p className="text-xs text-gray-500 font-mono">ID: #{booking.booking_id}</p>
         </div>
-        <button onClick={onClose} className="p-2 hover:bg-gray-200 rounded-full transition-colors">
+        <button onClick={onClose} aria-label="Close" className="p-2 hover:bg-gray-200 rounded-full transition-colors">
           <X size={20} className="text-gray-500" />
         </button>
       </div>
@@ -104,23 +96,17 @@ function BookingDetailsDrawer({ booking, onClose }: { booking: Booking; onClose:
         {/* Status & Timing */}
         <section className="space-y-4">
           <div className="flex items-center justify-between">
-            <span className={`badge ${STATUS_COLORS[booking.service_status] ?? 'badge-yellow'}`}>
-              {booking.service_status.replace('_', ' ')}
-            </span>
-            <p className="text-xs text-gray-400">Created: {fmt(booking.created_at)}</p>
+            <StatusBadge status={booking.service_status} />
+            <p className="text-xs text-gray-400">Created: {formatDateTimeIST(booking.created_at)}</p>
           </div>
 
           <div className="bg-brand-50 rounded-xl p-4 border border-brand-100">
             <p className="text-[10px] uppercase tracking-wider font-bold text-brand-600 mb-2">Schedule</p>
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-sm font-medium text-gray-900">
-                <Calendar size={14} className="text-brand-500" />
-                <span>{fmt(booking.scheduled_start)}</span>
-              </div>
-              <div className="flex items-center gap-2 text-sm text-gray-500 ml-6">
-                <span>→ {fmt(booking.scheduled_end)}</span>
-              </div>
+            <div className="flex items-center gap-2 text-sm font-medium text-gray-900">
+              <Calendar size={14} className="text-brand-500 flex-shrink-0" />
+              <span>{formatTimeRangeIST(booking.scheduled_start, booking.scheduled_end)}</span>
             </div>
+            {reason && <p className="text-sm text-gray-600 mt-2">Note: {reason}</p>}
           </div>
         </section>
 
@@ -161,7 +147,7 @@ function BookingDetailsDrawer({ booking, onClose }: { booking: Booking; onClose:
                   </span>
                   <p className="text-sm font-medium text-gray-700">{f.fields?.field_name}</p>
                 </div>
-                <p className="text-sm text-gray-500">{f.fields?.area_acres} ac</p>
+                <p className="text-sm text-gray-500">{formatAcres(f.fields?.area_acres)}</p>
               </div>
             ))}
           </div>
@@ -192,12 +178,12 @@ function BookingDetailsDrawer({ booking, onClose }: { booking: Booking; onClose:
           <div className="space-y-2 text-sm">
             <div className="flex justify-between">
               <span className="text-blue-600/70 text-xs">Total Amount</span>
-              <span className="font-bold text-blue-900">₹{booking.total_cost.toFixed(2)}</span>
+              <span className="font-bold text-blue-900">{formatINR(booking.total_cost)}</span>
             </div>
-            {rzp && (
+            {receipt && (
               <div className="flex justify-between">
                 <span className="text-blue-600/70 text-xs">Razorpay Order</span>
-                <span className="font-mono text-[10px] text-blue-800">{rzp.razorpay_order_id}</span>
+                <span className="font-mono text-[10px] text-blue-800">{receipt.razorpay_order_id}</span>
               </div>
             )}
             <div className="flex justify-between items-center pt-2 border-t border-blue-100/50">
@@ -232,7 +218,7 @@ export default function AdminBookingsPage() {
   const [modal, setModal] = useState<{ type: 'cancel' | 'hold'; booking: Booking } | null>(null)
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null)
 
-  const { data: bookings = [] as Booking[], isLoading } = useQuery<Booking[]>({
+  const { data: bookings, isLoading, error, refetch } = useQuery<Booking[]>({
     queryKey: ['admin-bookings', statusFilter, fromDate, toDate],
     queryFn: () => adminApi.listBookings({
       ...(statusFilter && { service_status: statusFilter }),
@@ -244,15 +230,15 @@ export default function AdminBookingsPage() {
   const invalidate = () => qc.invalidateQueries({ queryKey: ['admin-bookings'] })
 
   const cancel = useMutation({
-    mutationFn: ({ id, reason }: { id: number; reason: string }) =>
-      adminApi.cancelBooking(id, reason),
+    mutationFn: ({ booking, reason }: { booking: Booking; reason: string }) =>
+      adminApi.cancelBooking(booking, reason),
     onSuccess: () => { invalidate(); setModal(null); toast.success('Booking cancelled') },
     onError: (e: unknown) => toast.error(apiErrorMsg(e, 'Cancel failed')),
   })
 
   const hold = useMutation({
-    mutationFn: ({ id, reason }: { id: number; reason: string }) =>
-      adminApi.holdBooking(id, reason),
+    mutationFn: ({ booking, reason }: { booking: Booking; reason: string }) =>
+      adminApi.holdBooking(booking, reason),
     onSuccess: () => { invalidate(); setModal(null); toast.success('Booking placed On Hold') },
     onError: (e: unknown) => toast.error(apiErrorMsg(e, 'Hold failed')),
   })
@@ -263,7 +249,35 @@ export default function AdminBookingsPage() {
     onError: (e: unknown) => toast.error(apiErrorMsg(e, 'Release failed')),
   })
 
-  const canAct = (s: string) => !['Completed', 'Cancelled'].includes(s)
+  const filtered = !!(statusFilter || fromDate || toDate)
+  const clearFilters = () => { setStatusFilter(''); setFromDate(''); setToDate('') }
+
+  const actions = (b: Booking) => !['Completed', 'Cancelled'].includes(b.service_status) && (
+    <div className="flex gap-1.5 items-center" onClick={(e) => e.stopPropagation()}>
+      {b.service_status === 'On_Hold' ? (
+        <button
+          onClick={() => release.mutate(b.booking_id)}
+          disabled={release.isPending}
+          className="flex items-center gap-1 min-h-[36px] text-xs font-medium px-3 rounded-lg bg-green-50 text-green-700 hover:bg-green-100"
+        >
+          <PlayCircle size={14} /> Release
+        </button>
+      ) : (
+        <button
+          onClick={() => setModal({ type: 'hold', booking: b })}
+          className="flex items-center gap-1 min-h-[36px] text-xs font-medium px-3 rounded-lg bg-yellow-50 text-yellow-700 hover:bg-yellow-100"
+        >
+          <PauseCircle size={14} /> Hold
+        </button>
+      )}
+      <button
+        onClick={() => setModal({ type: 'cancel', booking: b })}
+        className="flex items-center gap-1 min-h-[36px] text-xs font-medium px-3 rounded-lg bg-red-50 text-red-600 hover:bg-red-100"
+      >
+        <XCircle size={14} /> Cancel
+      </button>
+    </div>
+  )
 
   return (
     <div className="space-y-6">
@@ -273,7 +287,7 @@ export default function AdminBookingsPage() {
           <h1 className="text-2xl font-bold text-gray-900">Bookings</h1>
           <p className="text-sm text-gray-500">View, hold, or cancel farmer bookings.</p>
         </div>
-        <span className="text-sm text-gray-500">{bookings.length} bookings</span>
+        {bookings && <span className="text-sm text-gray-500">{bookings.length} bookings</span>}
       </div>
 
       {/* Filters */}
@@ -298,9 +312,9 @@ export default function AdminBookingsPage() {
           <label className="block text-xs text-gray-500 mb-1">To date</label>
           <input type="date" className="input text-sm py-1.5" value={toDate} onChange={(e) => setToDate(e.target.value)} />
         </div>
-        {(statusFilter || fromDate || toDate) && (
+        {filtered && (
           <button
-            onClick={() => { setStatusFilter(''); setFromDate(''); setToDate('') }}
+            onClick={clearFilters}
             className="text-xs text-gray-500 hover:text-red-500 self-end pb-1.5"
           >
             Clear filters
@@ -308,95 +322,73 @@ export default function AdminBookingsPage() {
         )}
       </div>
 
-      {/* Table */}
-      {isLoading ? (
-        <div className="flex justify-center py-16">
-          <Loader2 size={24} className="animate-spin text-blue-500" />
-        </div>
+      {isLoading ? <TableSkeleton cols={6} /> : !bookings ? (
+        <ErrorState title="We could not load the bookings" error={error} onRetry={() => refetch()} />
       ) : bookings.length === 0 ? (
-        <div className="card text-center py-16 text-gray-400">No bookings found</div>
+        <EmptyState icon={CalendarDays}
+          title={filtered ? 'No bookings match these filters' : 'No bookings yet'}
+          description={filtered ? undefined : 'Bookings appear here as soon as a farmer pays for one.'}
+          action={filtered && <button onClick={clearFilters} className="btn-secondary">Clear filters</button>} />
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm bg-white rounded-xl border border-gray-100 overflow-hidden">
-            <thead className="bg-gray-50 text-gray-500">
-              <tr>
-                {['ID', 'Farmer', 'Station', 'Scheduled', 'Fields', 'Cost', 'Status', 'Notes', ''].map((h) => (
-                  <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-50">
-              {bookings.map((b: Booking) => (
-                <tr 
-                  key={b.booking_id} 
-                  className="hover:bg-brand-50/30 cursor-pointer group transition-colors"
-                  onClick={() => setSelectedBooking(b)}
-                >
-                  <td className="px-4 py-3 font-mono text-gray-500">#{b.booking_id}</td>
-                  <td className="px-4 py-3">
-                    <p className="font-medium text-gray-900">{b.farmers?.full_name ?? '—'}</p>
-                    <p className="text-xs text-gray-400">{b.farmers?.mobile_number ?? ''}</p>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
-                       <span className="text-gray-900 font-medium">{b.base_stations?.station_serial_no ?? '—'}</span>
-                       <Info size={12} className="text-brand-400 opacity-0 group-hover:opacity-100 transition-opacity" />
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-1 text-xs text-gray-700">
-                      <CalendarDays size={11} className="text-gray-400" />
-                      <span>{fmt(b.scheduled_start)}</span>
-                    </div>
-                    <p className="text-xs text-gray-400 mt-0.5 ml-4">→ {fmt(b.scheduled_end)}</p>
-                  </td>
-                  <td className="px-4 py-3 text-center text-gray-700 font-medium">
-                    {b.booking_fields?.length ?? 0}
-                  </td>
-                  <td className="px-4 py-3 font-medium text-gray-900">₹{b.total_cost.toFixed(2)}</td>
-                  <td className="px-4 py-3">
-                    <span className={`badge ${STATUS_COLORS[b.service_status] ?? 'badge-yellow'}`}>
-                      {b.service_status.replace('_', ' ')}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 max-w-[160px]">
-                    {b.notes && (
-                       <p className="text-xs text-gray-400 truncate" title={b.notes}>{b.notes}</p>
-                    )}
-                  </td>
-                  <td className="px-4 py-4" onClick={(e) => e.stopPropagation()}>
-                    {canAct(b.service_status) && (
-                      <div className="flex gap-1.5 items-center">
-                        {b.service_status === 'On_Hold' ? (
-                          <button
-                            onClick={() => release.mutate(b.booking_id)}
-                            disabled={release.isPending}
-                            className="flex items-center gap-1 text-xs font-medium px-2 py-1 rounded bg-green-50 text-green-700 hover:bg-green-100"
-                          >
-                            <PlayCircle size={12} /> Release
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => setModal({ type: 'hold', booking: b })}
-                            className="flex items-center gap-1 text-xs font-medium px-2 py-1 rounded bg-yellow-50 text-yellow-700 hover:bg-yellow-100"
-                          >
-                            <PauseCircle size={12} /> Hold
-                          </button>
-                        )}
-                        <button
-                          onClick={() => setModal({ type: 'cancel', booking: b })}
-                          className="flex items-center gap-1 text-xs font-medium px-2 py-1 rounded bg-red-50 text-red-600 hover:bg-red-100"
-                        >
-                          <XCircle size={12} /> Cancel
-                        </button>
-                      </div>
-                    )}
-                  </td>
+        <>
+          <Table.CardList items={bookings} getKey={(b) => b.booking_id} render={(b) => (
+            <>
+              <button className="w-full text-left space-y-1.5" onClick={() => setSelectedBooking(b)}>
+                <span className="flex items-start justify-between gap-3">
+                  <span className="font-medium text-gray-900">#{b.booking_id} · {b.farmers?.full_name ?? '—'}</span>
+                  <StatusBadge status={b.service_status} />
+                </span>
+                <span className="block text-xs text-gray-600">
+                  {formatTimeRangeIST(b.scheduled_start, b.scheduled_end)}
+                </span>
+                <span className="flex items-center justify-between text-xs text-gray-600">
+                  <span>{b.base_stations?.station_serial_no ?? '—'} · {b.booking_fields.length} field{b.booking_fields.length !== 1 && 's'}</span>
+                  <span className="text-sm font-medium text-gray-900">{formatINR(b.total_cost)}</span>
+                </span>
+              </button>
+              {actions(b)}
+            </>
+          )} />
+
+          <Table className="hidden sm:block">
+            <Table.Root>
+              <Table.Head>
+                <tr>
+                  <Table.HeaderCell sticky>Booking</Table.HeaderCell>
+                  <Table.HeaderCell>Station</Table.HeaderCell>
+                  <Table.HeaderCell>Scheduled</Table.HeaderCell>
+                  <Table.HeaderCell>Fields</Table.HeaderCell>
+                  <Table.HeaderCell>Cost</Table.HeaderCell>
+                  <Table.HeaderCell>Status</Table.HeaderCell>
+                  <Table.HeaderCell><span className="sr-only">Actions</span></Table.HeaderCell>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </Table.Head>
+              <Table.Body>
+                {bookings.map((b) => (
+                  <Table.Row key={b.booking_id} className="cursor-pointer" onClick={() => setSelectedBooking(b)}>
+                    <Table.Cell sticky>
+                      <button className="text-left">
+                        <span className="block font-medium">#{b.booking_id} · {b.farmers?.full_name ?? '—'}</span>
+                        <span className="block text-xs text-gray-500">{b.farmers?.mobile_number}</span>
+                      </button>
+                    </Table.Cell>
+                    <Table.Cell>{b.base_stations?.station_serial_no ?? '—'}</Table.Cell>
+                    <Table.Cell className="min-w-[180px]">{formatTimeRangeIST(b.scheduled_start, b.scheduled_end)}</Table.Cell>
+                    <Table.Cell>{b.booking_fields.length}</Table.Cell>
+                    <Table.Cell className="font-medium whitespace-nowrap">{formatINR(b.total_cost)}</Table.Cell>
+                    <Table.Cell>
+                      <StatusBadge status={b.service_status} />
+                      <p className="text-xs text-gray-500 truncate max-w-[160px] mt-1">
+                        {readBookingNotes(b.notes).reason}
+                      </p>
+                    </Table.Cell>
+                    <Table.Cell>{actions(b)}</Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Root>
+          </Table>
+        </>
       )}
 
       {modal?.type === 'cancel' && (
@@ -405,7 +397,7 @@ export default function AdminBookingsPage() {
           label="Yes, Cancel"
           withReason
           onClose={() => setModal(null)}
-          onConfirm={(reason) => cancel.mutate({ id: modal.booking.booking_id, reason })}
+          onConfirm={(reason) => cancel.mutate({ booking: modal.booking, reason })}
         />
       )}
       {modal?.type === 'hold' && (
@@ -414,7 +406,7 @@ export default function AdminBookingsPage() {
           label="Place On Hold"
           withReason
           onClose={() => setModal(null)}
-          onConfirm={(reason) => hold.mutate({ id: modal.booking.booking_id, reason })}
+          onConfirm={(reason) => hold.mutate({ booking: modal.booking, reason })}
         />
       )}
 

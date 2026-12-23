@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { Monitor, X, WifiOff, Loader2 } from 'lucide-react'
 import { supabase } from '@/api/supabase'
+import { ErrorState, IconButton } from '@/components/ui'
+import { formatDateIST, formatDateTimeIST, formatINR, formatTimeIST } from '@/utils/format'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -78,7 +80,7 @@ function statusBadge(s: string) {
     s === 'Active'      ? 'badge-green' :
     s === 'In_Use'      ? 'badge-blue'  :
     s === 'Maintenance' ? 'badge-yellow': 'badge-red'
-  return <span className={cls}>{s}</span>
+  return <span className={cls}>{s.replace('_', ' ')}</span>
 }
 
 // ── TelBox ─────────────────────────────────────────────────────────────────────
@@ -123,7 +125,7 @@ export default function DroneDetailPanel({
   onClose: () => void
   onOpenGCS: () => void
 }) {
-  const { data: log, isLoading, isError, dataUpdatedAt } = useQuery({
+  const { data: log, isLoading, isError, error, refetch, dataUpdatedAt } = useQuery({
     queryKey: ['drone-flight-log-latest', drone.drone_id],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -139,10 +141,6 @@ export default function DroneDetailPanel({
     refetchInterval: 3_000,
   })
 
-  const updatedAt = dataUpdatedAt
-    ? new Date(dataUpdatedAt).toLocaleTimeString('en-US', { hour12: false })
-    : null
-
   return (
     <div className="bg-white rounded-xl border border-gray-200 shadow-lg overflow-hidden mt-4">
 
@@ -156,10 +154,14 @@ export default function DroneDetailPanel({
               <Loader2 size={11} className="animate-spin" /> Loading…
             </span>
           )}
-          {!isLoading && log && updatedAt && (
-            <span className="text-xs text-gray-400">Updated {updatedAt}</span>
-          )}
-          {!isLoading && !log && !isError && (
+          {log && (isError ? (
+            <span className="flex items-center gap-1 text-xs text-amber-700">
+              <WifiOff size={11} /> Not updating. Values are from {formatTimeIST(dataUpdatedAt)}
+            </span>
+          ) : (
+            <span className="text-xs text-gray-500">Checked {formatTimeIST(dataUpdatedAt, { seconds: true })}</span>
+          ))}
+          {log === null && (
             <span className="flex items-center gap-1 text-xs text-gray-400">
               <WifiOff size={11} /> No data
             </span>
@@ -174,9 +176,7 @@ export default function DroneDetailPanel({
           >
             <Monitor size={13} /> Open GCS
           </button>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1">
-            <X size={18} />
-          </button>
+          <IconButton icon={X} label="Close" onClick={onClose} />
         </div>
       </div>
 
@@ -194,7 +194,7 @@ export default function DroneDetailPanel({
           <dd>{drone.operation_type}</dd>
 
           <dt className="text-gray-500">Price / Acre</dt>
-          <dd>₹{drone.price_per_acre}</dd>
+          <dd>{formatINR(drone.price_per_acre)}</dd>
 
           <dt className="text-gray-500">Status</dt>
           <dd>{statusBadge(drone.status)}</dd>
@@ -202,7 +202,7 @@ export default function DroneDetailPanel({
           {drone.active_date && (
             <>
               <dt className="text-gray-500">Active Date</dt>
-              <dd>{drone.active_date}</dd>
+              <dd>{formatDateIST(drone.active_date)}</dd>
             </>
           )}
 
@@ -221,13 +221,11 @@ export default function DroneDetailPanel({
       <div className="px-4 py-4">
         <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-widest mb-3">
           Live Telemetry
-          <span className="ml-2 font-normal normal-case text-gray-300">· from drone_flight_logs · auto-refresh 3s</span>
+          <span className="ml-2 font-normal normal-case text-gray-300">· latest record, checked every 3 seconds</span>
         </p>
 
-        {isError ? (
-          <div className="flex items-center gap-2 text-sm text-red-500 py-2">
-            <WifiOff size={14} /> Failed to load telemetry
-          </div>
+        {isError && !log ? (
+          <ErrorState compact title="We could not load the telemetry" error={error} onRetry={() => refetch()} />
         ) : !log && !isLoading ? (
           <div className="text-sm text-gray-400 py-2">No flight log data for this drone yet.</div>
         ) : (
@@ -239,7 +237,7 @@ export default function DroneDetailPanel({
             <TelBox label="Armed"     value={log?.armed ? 'ARMED' : log?.armed === false ? 'Disarmed' : '—'} warn={log?.armed === true} />
             <TelBox label="Source"    value={log?.telemetry_source ?? '—'} />
             <TelBox label="Booking"   value={log?.booking_id != null ? `#${log.booking_id}` : '—'} />
-            <TelBox label="Timestamp" value={log?.timestamp ? new Date(log.timestamp).toLocaleTimeString('en-US', { hour12: false }) : '—'} />
+            <TelBox label="Timestamp" value={formatDateTimeIST(log?.timestamp, { seconds: true })} />
             {log?.log_msg && (
               <div className="w-full bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
                 <p className="text-[10px] text-blue-400 uppercase tracking-wide mb-0.5">Log Msg</p>

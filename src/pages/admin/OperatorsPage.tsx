@@ -3,11 +3,13 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { Plus, X, Loader2, UserCheck, UserX, Eye, EyeOff, Pencil, Trash2 } from 'lucide-react'
+import { Plus, X, HardHat, UserCheck, UserX, Eye, EyeOff, Pencil, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { format } from 'date-fns'
+import { adminApi } from '@/api/admin'
+import { apiErrorMsg } from '@/api/client'
 import { supabase } from '@/api/supabase'
-import { formatMobileNumber } from '@/utils/format'
+import { EmptyState, ErrorState, IconButton, Table, TableSkeleton } from '@/components/ui'
+import { formatDateIST, formatMobileNumber } from '@/utils/format'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -48,8 +50,6 @@ const editSchema = z.object({
 })
 type EditForm = z.infer<typeof editSchema>
 
-import { adminApi } from '@/api/admin'
-
 // ── Component ──────────────────────────────────────────────────────────────────
 
 export default function OperatorsPage() {
@@ -61,7 +61,7 @@ export default function OperatorsPage() {
 
   // ── Queries ────────────────────────────────────────────────────────────────
 
-  const { data: operators = [], isLoading } = useQuery<Operator[]>({
+  const { data: operators, isLoading, error, refetch } = useQuery<Operator[]>({
     queryKey: ['admin-operators'],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -70,7 +70,7 @@ export default function OperatorsPage() {
           operator_id, full_name, mobile_number, email, address, assigned_base_station_id,
           accounts ( username, is_active, created_at )
         `)
-      if (error) throw new Error(error.message)
+      if (error) throw error
       return (data ?? []).map((op) => {
         const acc = (Array.isArray(op.accounts) ? op.accounts[0] : op.accounts) as { username: string; is_active: boolean; created_at: string } | null
         return {
@@ -89,14 +89,7 @@ export default function OperatorsPage() {
   })
 
   const { data: stations = [] } = useQuery<Station[]>({
-    queryKey: ['admin-stations'],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('base_stations')
-        .select('station_id, station_serial_no, status')
-      if (error) throw new Error(error.message)
-      return data ?? []
-    },
+    queryKey: ['admin-stations'], queryFn: adminApi.listStations,
   })
 
   // ── Forms ──────────────────────────────────────────────────────────────────
@@ -125,13 +118,7 @@ export default function OperatorsPage() {
       toast.success('Operator account created!')
       createForm.reset(); setShowForm(false)
     },
-    onError: (err: Error) => {
-      if (err.message.includes('Unexpected end of JSON input') || err.message.includes('404')) {
-        toast.error('Local API not running. Use "npx netlify dev" to create operators.')
-      } else {
-        toast.error(err.message)
-      }
-    },
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not create the operator')),
   })
 
   const update = useMutation({
@@ -146,14 +133,14 @@ export default function OperatorsPage() {
       toast.success('Operator updated')
       setEditTarget(null)
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not save the operator')),
   })
 
   const toggle = useMutation({
     mutationFn: ({ id, is_active }: { id: string; is_active: boolean }) =>
       is_active ? adminApi.deactivateUser(id) : adminApi.activateUser(id),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-operators'] }); toast.success('Updated') },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not update the operator')),
   })
 
   const remove = useMutation({
@@ -163,7 +150,7 @@ export default function OperatorsPage() {
       toast.success('Operator deleted')
       setDeleteTarget(null)
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not delete the operator')),
   })
 
   const openEdit = (op: Operator) => {
@@ -177,18 +164,27 @@ export default function OperatorsPage() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
-  if (isLoading) return (
-    <div className="flex justify-center py-20">
-      <Loader2 size={24} className="animate-spin text-brand-500" />
+  const stationBadge = (id: number | null) => id
+    ? <span className="badge-blue">{stations.find((s) => s.station_id === id)?.station_serial_no ?? `Station #${id}`}</span>
+    : <span className="badge-gray">Unassigned</span>
+  const activeBadge = (active: boolean) =>
+    <span className={active ? 'badge-green' : 'badge-gray'}>{active ? 'Active' : 'Inactive'}</span>
+
+  const actions = (op: Operator) => (
+    <div className="flex items-center gap-1">
+      <IconButton icon={Pencil} label={`Edit ${op.full_name}`} onClick={() => openEdit(op)} />
+      <IconButton icon={op.is_active ? UserX : UserCheck} disabled={toggle.isPending}
+        label={`${op.is_active ? 'Deactivate' : 'Activate'} ${op.full_name}`}
+        onClick={() => toggle.mutate({ id: op.account_id, is_active: op.is_active })} />
+      <IconButton icon={Trash2} danger label={`Delete ${op.full_name}`} onClick={() => setDeleteTarget(op)} />
     </div>
   )
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900">Operators ({operators.length})</h1>
-        <button onClick={() => { setShowForm(true); createForm.reset() }}
-          className="btn-primary flex items-center gap-2">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-gray-900">Operators{operators && ` (${operators.length})`}</h1>
+        <button onClick={() => { setShowForm(true); createForm.reset() }} className="btn-primary shrink-0">
           <Plus size={16} /> Add Operator
         </button>
       </div>
@@ -202,7 +198,7 @@ export default function OperatorsPage() {
                 <h2 className="font-bold text-lg text-gray-900">Add Operator Account</h2>
                 <p className="text-sm text-gray-500 mt-0.5">Operator logs in with email & password you set</p>
               </div>
-              <button onClick={() => setShowForm(false)} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
+              <IconButton icon={X} label="Close" onClick={() => setShowForm(false)} />
             </div>
 
             <form onSubmit={createForm.handleSubmit((d) => create.mutate(d))} className="space-y-4">
@@ -287,7 +283,7 @@ export default function OperatorsPage() {
                 <h2 className="font-bold text-lg text-gray-900">Edit Operator</h2>
                 <p className="text-sm text-gray-500 mt-0.5">@{editTarget.username}</p>
               </div>
-              <button onClick={() => setEditTarget(null)} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
+              <IconButton icon={X} label="Close" onClick={() => setEditTarget(null)} />
             </div>
 
             <form onSubmit={editForm.handleSubmit((d) => update.mutate({ id: editTarget.account_id, data: d }))} className="space-y-4">
@@ -373,64 +369,63 @@ export default function OperatorsPage() {
         </div>
       )}
 
-      {/* ── Table ──────────────────────────────────────────────────────────── */}
-      {operators.length === 0 ? (
-        <div className="card text-center py-16">
-          <p className="text-gray-400 text-sm">No operators yet. Click "Add Operator" to create the first one.</p>
-        </div>
+      {/* ── List ───────────────────────────────────────────────────────────── */}
+      {isLoading ? <TableSkeleton cols={6} /> : !operators ? (
+        <ErrorState title="We could not load the operators" error={error} onRetry={() => refetch()} />
+      ) : operators.length === 0 ? (
+        <EmptyState icon={HardHat} title="No operators yet"
+          description="Add an operator account so someone can verify fields and run the drones." />
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm bg-white rounded-xl border border-gray-100 overflow-hidden">
-            <thead className="bg-gray-50 text-gray-500">
-              <tr>
-                {['Name', 'Username', 'Mobile', 'Email', 'Station', 'Joined', 'Status', ''].map((h) => (
-                  <th key={h} className="px-4 py-3 text-left font-medium text-xs uppercase tracking-wide">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-50">
-              {operators.map((op) => (
-                <tr key={op.account_id} className="hover:bg-gray-50">
-                  <td className="px-4 py-3 font-medium text-gray-900">{op.full_name}</td>
-                  <td className="px-4 py-3 text-gray-600">@{op.username}</td>
-                  <td className="px-4 py-3 text-gray-500">{op.mobile_number}</td>
-                  <td className="px-4 py-3 text-gray-500">{op.email ?? '—'}</td>
-                  <td className="px-4 py-3">
-                    {op.assigned_base_station_id
-                      ? <span className="badge-blue">Station #{op.assigned_base_station_id}</span>
-                      : <span className="badge-gray">Unassigned</span>}
-                  </td>
-                  <td className="px-4 py-3 text-gray-500">
-                    {op.created_at ? format(new Date(op.created_at), 'MMM d, yyyy') : '—'}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={op.is_active ? 'badge-green' : 'badge-gray'}>
-                      {op.is_active ? 'Active' : 'Inactive'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-1">
-                      <button onClick={() => openEdit(op)}
-                        className="p-1 rounded text-gray-400 hover:text-brand-600 transition-colors" title="Edit">
-                        <Pencil size={14} />
-                      </button>
-                      <button
-                        onClick={() => toggle.mutate({ id: op.account_id, is_active: op.is_active })}
-                        className={`p-1 rounded transition-colors ${op.is_active ? 'text-gray-400 hover:text-red-500' : 'text-gray-400 hover:text-green-600'}`}
-                        title={op.is_active ? 'Deactivate' : 'Activate'}>
-                        {op.is_active ? <UserX size={14} /> : <UserCheck size={14} />}
-                      </button>
-                      <button onClick={() => setDeleteTarget(op)}
-                        className="p-1 rounded text-gray-400 hover:text-red-600 transition-colors" title="Delete">
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </td>
+        <>
+          <Table.CardList items={operators} getKey={(op) => op.account_id} render={(op) => (
+            <>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-medium text-gray-900 truncate">{op.full_name}</p>
+                  <p className="text-xs text-gray-500 truncate">@{op.username} · {op.mobile_number}</p>
+                  {op.email && <p className="text-xs text-gray-500 truncate">{op.email}</p>}
+                </div>
+                {activeBadge(op.is_active)}
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                {stationBadge(op.assigned_base_station_id)}
+                {actions(op)}
+              </div>
+            </>
+          )} />
+
+          <Table className="hidden sm:block">
+            <Table.Root>
+              <Table.Head>
+                <tr>
+                  <Table.HeaderCell sticky>Name</Table.HeaderCell>
+                  <Table.HeaderCell>Mobile</Table.HeaderCell>
+                  <Table.HeaderCell>Email</Table.HeaderCell>
+                  <Table.HeaderCell>Station</Table.HeaderCell>
+                  <Table.HeaderCell>Joined</Table.HeaderCell>
+                  <Table.HeaderCell>Status</Table.HeaderCell>
+                  <Table.HeaderCell><span className="sr-only">Actions</span></Table.HeaderCell>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </Table.Head>
+              <Table.Body>
+                {operators.map((op) => (
+                  <Table.Row key={op.account_id}>
+                    <Table.Cell sticky>
+                      <p className="font-medium">{op.full_name}</p>
+                      <p className="text-xs text-gray-500">@{op.username}</p>
+                    </Table.Cell>
+                    <Table.Cell>{op.mobile_number}</Table.Cell>
+                    <Table.Cell>{op.email ?? '—'}</Table.Cell>
+                    <Table.Cell>{stationBadge(op.assigned_base_station_id)}</Table.Cell>
+                    <Table.Cell className="whitespace-nowrap">{formatDateIST(op.created_at)}</Table.Cell>
+                    <Table.Cell>{activeBadge(op.is_active)}</Table.Cell>
+                    <Table.Cell>{actions(op)}</Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Root>
+          </Table>
+        </>
       )}
     </div>
   )

@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { adminApi } from '@/api/admin'
+import { apiErrorMsg } from '@/api/client'
 import { useForm } from 'react-hook-form'
-import { Plus, Trash2, Edit2, Loader2, X, Monitor } from 'lucide-react'
+import { Cpu, Plus, Trash2, Edit2, X, Monitor } from 'lucide-react'
 import toast from 'react-hot-toast'
 import DroneDetailPanel, { buildGcsUrl } from '@/components/DroneDetailPanel'
+import { EmptyState, ErrorState, IconButton, Table, TableSkeleton } from '@/components/ui'
+import { formatINR } from '@/utils/format'
 
 interface Drone {
   drone_id: number; drone_serial_no: string; status: string
@@ -19,16 +22,21 @@ interface Drone {
   daily_end_time: string
 }
 
+const NEW_DRONE = {
+  drone_serial_no: '', active_date: '', station_id: '', drone_companion_url: '', drone_live_video_url: '',
+  minutes_per_acre: 8, price_per_acre: 250, operation_type: 'Spray', base_setup_time_mins: 15,
+  max_acres_per_tank: 2.5, station_refill_time_mins: 5, daily_start_time: '06:00', daily_end_time: '18:00',
+}
+
 // ── Status badge ───────────────────────────────────────────────────────────────
 function statusBadge(s: string) {
   return (
     <span className={
       s === 'Active' ? 'badge-green' : s === 'In_Use' ? 'badge-blue' :
       s === 'Maintenance' ? 'badge-yellow' : 'badge-red'
-    }>{s}</span>
+    }>{s.replace('_', ' ')}</span>
   )
 }
-
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function DronesPage() {
@@ -37,9 +45,21 @@ export default function DronesPage() {
   const [editing, setEditing]         = useState<Drone | null>(null)
   const [selectedDrone, setSelectedDrone] = useState<Drone | null>(null)
 
-  const { data: drones = [],   isLoading } = useQuery({ queryKey: ['admin-drones'],   queryFn: adminApi.listDrones })
-  const { data: stations = [] }            = useQuery({ queryKey: ['admin-stations'], queryFn: adminApi.listStations })
-  const { register, handleSubmit, reset }  = useForm()
+  const { data: drones, isLoading, error, refetch } = useQuery<Drone[]>({
+    queryKey: ['admin-drones'], queryFn: adminApi.listDrones,
+  })
+  const { data: stations = [] } = useQuery({ queryKey: ['admin-stations'], queryFn: adminApi.listStations })
+  const { register, handleSubmit, reset } = useForm()
+
+  // The details open below the list, which on a phone is off the screen.
+  const detailRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    detailRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [selectedDrone])
+
+  const stationName = (id: number | null) => id
+    ? stations.find((s: { station_id: number }) => s.station_id === id)?.station_serial_no ?? `#${id}`
+    : null
 
   const save = useMutation({
     mutationFn: (d: Record<string, unknown>) => {
@@ -62,30 +82,55 @@ export default function DronesPage() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-drones'] })
-      toast.success('Saved'); reset(); setShowForm(false); setEditing(null)
+      toast.success('Saved'); setShowForm(false); setEditing(null)
     },
-    onError: () => toast.error('Failed'),
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not save the drone')),
   })
   const del = useMutation({
     mutationFn: (id: number) => adminApi.deleteDrone(id),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-drones'] }); toast.success('Deleted') },
-    onError: () => toast.error('Delete failed'),
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not delete the drone')),
   })
 
-  if (isLoading) return (
-    <div className="flex justify-center py-20">
-      <Loader2 size={24} className="animate-spin text-brand-500" />
+  const openAdd = () => { setEditing(null); reset(NEW_DRONE); setShowForm(true) }
+  const openEdit = (d: Drone) => {
+    setEditing(d)
+    reset({
+      drone_serial_no: d.drone_serial_no,
+      active_date: d.active_date,
+      station_id: d.station_id ?? '',
+      drone_companion_url: d.drone_companion_url ?? '',
+      drone_live_video_url: d.drone_live_video_url ?? '',
+      minutes_per_acre: d.minutes_per_acre,
+      price_per_acre: d.price_per_acre,
+      operation_type: d.operation_type,
+      base_setup_time_mins: d.base_setup_time_mins,
+      max_acres_per_tank: d.max_acres_per_tank,
+      station_refill_time_mins: d.station_refill_time_mins,
+      daily_start_time: d.daily_start_time,
+      daily_end_time: d.daily_end_time,
+      status: d.status,
+    })
+    setShowForm(true)
+  }
+  const toggleDetail = (d: Drone) =>
+    setSelectedDrone((prev) => (prev?.drone_id === d.drone_id ? null : d))
+
+  const actions = (d: Drone) => (
+    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+      <IconButton icon={Monitor} label={`Open the control station for ${d.drone_serial_no}`}
+        onClick={() => window.open(buildGcsUrl(d), '_blank')} />
+      <IconButton icon={Edit2} label={`Edit ${d.drone_serial_no}`} onClick={() => openEdit(d)} />
+      <IconButton icon={Trash2} danger label={`Delete ${d.drone_serial_no}`} disabled={del.isPending}
+        onClick={() => { if (confirm(`Delete drone ${d.drone_serial_no}?`)) del.mutate(d.drone_id) }} />
     </div>
   )
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900">Drones ({drones.length})</h1>
-        <button onClick={() => { setShowForm(true); setEditing(null); reset() }}
-          className="btn-primary flex items-center gap-2">
-          <Plus size={16} /> Add Drone
-        </button>
+        <h1 className="text-2xl font-bold text-gray-900">Drones{drones && ` (${drones.length})`}</h1>
+        <button onClick={openAdd} className="btn-primary"><Plus size={16} /> Add Drone</button>
       </div>
 
       {/* Add/Edit form modal */}
@@ -94,19 +139,17 @@ export default function DronesPage() {
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg p-6 max-h-screen overflow-y-auto">
             <div className="flex items-center justify-between mb-6">
               <h2 className="font-bold text-lg">{editing ? 'Edit Drone' : 'Add Drone'}</h2>
-              <button onClick={() => { setShowForm(false); setEditing(null) }}><X size={20} /></button>
+              <IconButton icon={X} label="Close" onClick={() => { setShowForm(false); setEditing(null) }} />
             </div>
             <form onSubmit={handleSubmit((d) => save.mutate(d))} className="space-y-4">
-                <>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Serial No</label>
-                    <input {...register('drone_serial_no', { required: true })} className="input" placeholder="DRN-001" disabled={!!editing} />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Active Date</label>
-                    <input {...register('active_date', { required: true })} type="date" className="input" disabled={!!editing} />
-                  </div>
-                </>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Serial No</label>
+                <input {...register('drone_serial_no', { required: true })} className="input" placeholder="DRN-001" disabled={!!editing} />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Active Date</label>
+                <input {...register('active_date', { required: true })} type="date" className="input" disabled={!!editing} />
+              </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Station</label>
                 <select {...register('station_id')} className="input">
@@ -119,27 +162,27 @@ export default function DronesPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Min/Acre</label>
-                  <input {...register('minutes_per_acre')} type="number" className="input" defaultValue={8} />
+                  <input {...register('minutes_per_acre')} type="number" className="input" />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Price/Acre (₹)</label>
-                  <input {...register('price_per_acre')} type="number" step="0.01" className="input" defaultValue={250} />
+                  <input {...register('price_per_acre')} type="number" step="0.01" className="input" />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1 text-xs">Setup Buffer (mins)</label>
-                  <input {...register('base_setup_time_mins')} type="number" className="input" defaultValue={15} />
+                  <input {...register('base_setup_time_mins')} type="number" className="input" />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1 text-xs">Refill Time (mins)</label>
-                  <input {...register('station_refill_time_mins')} type="number" className="input" defaultValue={5} />
+                  <input {...register('station_refill_time_mins')} type="number" className="input" />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1 text-xs">Max Acres/Tank</label>
-                  <input {...register('max_acres_per_tank')} type="number" step="0.1" className="input" defaultValue={2.5} />
+                  <input {...register('max_acres_per_tank')} type="number" step="0.1" className="input" />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1 text-xs">Operation Mode</label>
@@ -151,11 +194,11 @@ export default function DronesPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1 text-xs">Daily Start</label>
-                  <input {...register('daily_start_time')} type="time" className="input" defaultValue="06:00" />
+                  <input {...register('daily_start_time')} type="time" className="input" />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1 text-xs">Daily End</label>
-                  <input {...register('daily_end_time')} type="time" className="input" defaultValue="18:00" />
+                  <input {...register('daily_end_time')} type="time" className="input" />
                 </div>
               </div>
 
@@ -202,74 +245,68 @@ export default function DronesPage() {
         </div>
       )}
 
-      {/* Drones table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm bg-white rounded-xl border border-gray-100 overflow-hidden">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr>
-              {['ID', 'Serial No', 'Station', 'Type', 'Price/Acre', 'Status', ''].map((h) => (
-                <th key={h} className="px-4 py-3 text-left font-medium text-xs uppercase">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-50">
-            {drones.map((d: Drone) => (
-              <tr
-                key={d.drone_id}
-                className={`hover:bg-gray-50 cursor-pointer ${selectedDrone?.drone_id === d.drone_id ? 'bg-blue-50' : ''}`}
-                onClick={(e) => { if ((e.target as HTMLElement).closest('button')) return; setSelectedDrone(prev => prev?.drone_id === d.drone_id ? null : d) }}
-              >
-                <td className="px-4 py-3 font-mono text-gray-500">#{d.drone_id}</td>
-                <td className="px-4 py-3 font-medium">{d.drone_serial_no}</td>
-                <td className="px-4 py-3 text-gray-500">{d.station_id ? `#${d.station_id}` : '—'}</td>
-                <td className="px-4 py-3 text-gray-500">{d.operation_type}</td>
-                <td className="px-4 py-3">₹{d.price_per_acre}</td>
-                <td className="px-4 py-3">{statusBadge(d.status)}</td>
-                <td className="px-4 py-3">
-                  <div className="flex gap-2 items-center">
-                    <button
-                      onClick={(e) => { e.stopPropagation(); window.open(buildGcsUrl(d), '_blank') }}
-                      className="text-gray-400 hover:text-purple-600 p-1"
-                      title="Open Ground Control Station"
-                    >
-                      <Monitor size={14} />
-                    </button>
-                    <button onClick={() => {
-                      setEditing(d); setShowForm(true)
-                      reset({
-                        drone_serial_no: d.drone_serial_no,
-                        active_date: d.active_date,
-                        station_id: d.station_id ?? '',
-                        drone_companion_url: d.drone_companion_url ?? '',
-                        drone_live_video_url: d.drone_live_video_url ?? '',
-                        minutes_per_acre: d.minutes_per_acre,
-                        price_per_acre: d.price_per_acre,
-                        operation_type: d.operation_type,
-                        base_setup_time_mins: d.base_setup_time_mins,
-                        max_acres_per_tank: d.max_acres_per_tank,
-                        station_refill_time_mins: d.station_refill_time_mins,
-                        daily_start_time: d.daily_start_time,
-                        daily_end_time: d.daily_end_time,
-                        status: d.status,
-                      })
-                    }}
-                      className="text-gray-400 hover:text-blue-600 p-1"><Edit2 size={14} /></button>
-                    <button onClick={() => { if (confirm('Delete?')) del.mutate(d.drone_id) }}
-                      className="text-gray-400 hover:text-red-600 p-1"><Trash2 size={14} /></button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {isLoading ? <TableSkeleton cols={6} /> : !drones ? (
+        <ErrorState title="We could not load the drones" error={error} onRetry={() => refetch()} />
+      ) : drones.length === 0 ? (
+        <EmptyState icon={Cpu} title="No drones yet" description="Add a drone and give it a station, and it can be booked." />
+      ) : (
+        <>
+          <Table.CardList items={drones} getKey={(d) => d.drone_id} render={(d) => (
+            <>
+              <button className="w-full text-left" onClick={() => toggleDetail(d)}>
+                <span className="flex items-start justify-between gap-3">
+                  <span className="font-medium text-gray-900">{d.drone_serial_no}</span>
+                  {statusBadge(d.status)}
+                </span>
+                <span className="block text-xs text-gray-600 mt-0.5">
+                  {stationName(d.station_id) ?? 'No station'} · {d.operation_type} · {formatINR(d.price_per_acre)} per acre
+                </span>
+              </button>
+              {actions(d)}
+            </>
+          )} />
+
+          <Table className="hidden sm:block">
+            <Table.Root>
+              <Table.Head>
+                <tr>
+                  <Table.HeaderCell sticky>Serial No</Table.HeaderCell>
+                  <Table.HeaderCell>Station</Table.HeaderCell>
+                  <Table.HeaderCell>Type</Table.HeaderCell>
+                  <Table.HeaderCell>Price/Acre</Table.HeaderCell>
+                  <Table.HeaderCell>Status</Table.HeaderCell>
+                  <Table.HeaderCell><span className="sr-only">Actions</span></Table.HeaderCell>
+                </tr>
+              </Table.Head>
+              <Table.Body>
+                {drones.map((d) => (
+                  <Table.Row
+                    key={d.drone_id}
+                    className={`cursor-pointer ${selectedDrone?.drone_id === d.drone_id ? 'bg-blue-50 hover:bg-blue-50' : ''}`}
+                    onClick={() => toggleDetail(d)}
+                  >
+                    <Table.Cell sticky><button className="font-medium">{d.drone_serial_no}</button></Table.Cell>
+                    <Table.Cell>{stationName(d.station_id) ?? '—'}</Table.Cell>
+                    <Table.Cell>{d.operation_type}</Table.Cell>
+                    <Table.Cell>{formatINR(d.price_per_acre)}</Table.Cell>
+                    <Table.Cell>{statusBadge(d.status)}</Table.Cell>
+                    <Table.Cell>{actions(d)}</Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Root>
+          </Table>
+        </>
+      )}
 
       {selectedDrone && (
-        <DroneDetailPanel
-          drone={selectedDrone}
-          onClose={() => setSelectedDrone(null)}
-          onOpenGCS={() => window.open(buildGcsUrl(selectedDrone), '_blank')}
-        />
+        <div ref={detailRef}>
+          <DroneDetailPanel
+            drone={selectedDrone}
+            onClose={() => setSelectedDrone(null)}
+            onOpenGCS={() => window.open(buildGcsUrl(selectedDrone), '_blank')}
+          />
+        </div>
       )}
     </div>
   )

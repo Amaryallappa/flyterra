@@ -53,11 +53,4 @@ export async function getMyAccount() {
   return data
 }
 
-// ── Error helper ──────────────────────────────────────────────────────────────
-
-/** Extract a human-readable string from a Supabase error or any thrown error. */
-export function supabaseErrorMsg(err: unknown, fallback = 'Something went wrong'): string {
-  if (!err) return fallback
-  if (typeof err === 'object' && 'message' in err) return (err as { message: string }).message
-  return fallback
-}
+export { supabaseErrorMsg } from './client'

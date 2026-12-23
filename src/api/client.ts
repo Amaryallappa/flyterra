@@ -1,95 +1,104 @@
-import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios'
+/**
+ * Error formatting for every data call in the app.
+ *
+ * This file used to hold an axios instance pointed at a FastAPI backend, with a
+ * refresh-token interceptor against `POST /api/v1/auth/refresh`. None of that is
+ * live any more:
+ *
+ *   - the axios instance was imported by nothing;
+ *   - `/api/v1/auth/refresh` is not served by anything in this repo;
+ *   - `setAuth` / `clearAuth` were never called — Supabase keeps its own session;
+ *   - the base URL came from `localStorage['drone_backend_url']`, a key the app
+ *     never writes, read once at module load. Anything able to set that key in a
+ *     user's browser would have silently redirected every request.
+ *
+ * So it is gone. What stayed is `apiErrorMsg`, which seven pages import — and it
+ * was quietly broken: it only understood FastAPI's `response.data.detail` shape,
+ * which neither Supabase nor the Netlify functions produce, so it returned its
+ * generic fallback every single time. A farmer whose field failed to save was
+ * told "Failed to add field" and never the reason.
+ *
+ * It now understands the error shapes this app actually throws.
+ */
 
-// Runtime override (Cloudflare Tunnel URL) takes priority over build-time env var
-const BASE_URL = localStorage.getItem('drone_backend_url') || ''
-
-export const api = axios.create({
-  baseURL: BASE_URL,
-  headers: { 'Content-Type': 'application/json' },
-})
-
-// Attach access token to every request — check both stores
-api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const token = localStorage.getItem('access_token') || sessionStorage.getItem('access_token')
-  if (token) config.headers.Authorization = `Bearer ${token}`
-  return config
-})
-
-// Auto-refresh on 401
-let refreshing = false
-let refreshQueue: Array<(token: string) => void> = []
-
-api.interceptors.response.use(
-  (res) => res,
-  async (error: AxiosError) => {
-    const original = error.config as InternalAxiosRequestConfig & { _retry?: boolean }
-    if (error.response?.status === 401 && !original._retry) {
-      original._retry = true
-      const refreshToken = localStorage.getItem('refresh_token') || sessionStorage.getItem('refresh_token')
-      if (!refreshToken) {
-        clearAuth()
-        window.location.href = '/login'
-        return Promise.reject(error)
-      }
-
-      if (refreshing) {
-        return new Promise((resolve) => {
-          refreshQueue.push((newToken) => {
-            original.headers.Authorization = `Bearer ${newToken}`
-            resolve(api(original))
-          })
-        })
-      }
-
-      refreshing = true
-      try {
-        const { data } = await axios.post(`${BASE_URL}/api/v1/auth/refresh`, {
-          refresh_token: refreshToken,
-        })
-        const newAccess: string = data.access_token
-        // Write to whichever store holds the refresh token
-        if (localStorage.getItem('refresh_token')) {
-          localStorage.setItem('access_token', newAccess)
-        } else {
-          sessionStorage.setItem('access_token', newAccess)
-        }
-        refreshQueue.forEach((cb) => cb(newAccess))
-        refreshQueue = []
-        original.headers.Authorization = `Bearer ${newAccess}`
-        return api(original)
-      } catch {
-        clearAuth()
-        window.location.href = '/login'
-        return Promise.reject(error)
-      } finally {
-        refreshing = false
-      }
-    }
-    return Promise.reject(error)
-  },
-)
-
-export function setAuth(accessToken: string, refreshToken: string) {
-  localStorage.setItem('access_token', accessToken)
-  localStorage.setItem('refresh_token', refreshToken)
+/** Postgres / PostgREST codes worth translating into something a user can act on. */
+const FRIENDLY_BY_CODE: Record<string, string> = {
+  '23505': 'That already exists. Please use a different value.',
+  '23503': 'This is still linked to other records, so it cannot be changed yet.',
+  '23502': 'A required field is missing.',
+  '22P02': 'One of the values is not in the expected format.',
+  '42501': 'You do not have permission to do that.',
+  'PGRST116': 'We could not find that record.',
+  'PGRST301': 'Your session has expired. Please sign in again.',
 }
 
-export function clearAuth() {
-  localStorage.removeItem('access_token')
-  localStorage.removeItem('refresh_token')
+const FRIENDLY_BY_MESSAGE: Array<[RegExp, string]> = [
+  [/failed to fetch|load failed|networkerror|network request failed/i,
+   'We could not reach the server. Check your internet connection and try again.'],
+  [/invalid login credentials/i, 'That email and password do not match an account.'],
+  [/email not confirmed/i, 'Please confirm your email address before signing in.'],
+  [/jwt expired|invalid refresh token|refresh_token_not_found/i,
+   'Your session has expired. Please sign in again.'],
+  [/rate limit|too many requests/i, 'Too many attempts. Please wait a moment and try again.'],
+  [/\babort(ed)?\b|timeout/i, 'That took too long to respond. Please try again.'],
+]
+
+function friendly(message: string): string {
+  for (const [pattern, text] of FRIENDLY_BY_MESSAGE) {
+    if (pattern.test(message)) return text
+  }
+  return message
 }
 
-/** Extracts a human-readable string from any API error shape.
- *  FastAPI 422 detail is [{type, loc, msg, input}] — pull the first msg.
- *  FastAPI 4xx detail is usually a plain string.
+function firstString(...candidates: unknown[]): string | null {
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim()) return c.trim()
+  }
+  return null
+}
+
+/**
+ * Pull a human-readable message out of whatever was thrown.
+ *
+ * Handles, in order: plain strings; Supabase `PostgrestError` and `AuthError`
+ * (`{ message, code, details, hint }`); the `{ error }` / `{ detail }` bodies
+ * the Netlify functions return; FastAPI's `detail` array, in case any of it is
+ * still reachable; and a plain `Error`. Falls back to `fallback` only when there
+ * genuinely is nothing to say.
  */
 export function apiErrorMsg(err: unknown, fallback = 'Something went wrong'): string {
-  const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
-  if (!detail) return fallback
-  if (typeof detail === 'string') return detail
+  if (!err) return fallback
+  if (typeof err === 'string') return err.trim() ? friendly(err) : fallback
+
+  const e = err as Record<string, any>
+
+  // Supabase / PostgREST error codes we can phrase better than the raw text.
+  const code = firstString(e.code, e.error_code, e.status?.toString?.())
+  if (code && FRIENDLY_BY_CODE[code]) return FRIENDLY_BY_CODE[code]
+
+  // Netlify function bodies, already parsed by the caller.
+  const direct = firstString(
+    e.message,
+    e.error_description,
+    e.detail,
+    e.error,
+    e.msg,
+    e.hint,
+  )
+
+  // FastAPI-style `{ detail: [{ msg }] }`, including when nested under a
+  // response body — kept so nothing regresses if such a path still exists.
+  const detail = e.response?.data?.detail ?? e.data?.detail ?? e.body?.detail
+  if (typeof detail === 'string' && detail.trim()) return friendly(detail)
   if (Array.isArray(detail) && detail.length > 0) {
-    const first = detail[0] as { msg?: string; loc?: string[] }
-    return first?.msg ?? fallback
+    const msg = firstString((detail[0] as Record<string, unknown>)?.msg)
+    if (msg) return friendly(msg)
   }
+
+  if (direct) return friendly(direct)
+  if (err instanceof Error && err.message) return friendly(err.message)
   return fallback
 }
+
+/** Alias, so Supabase-specific call sites read naturally. */
+export const supabaseErrorMsg = apiErrorMsg

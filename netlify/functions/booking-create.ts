@@ -87,6 +87,93 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 }
 
+type CoverageRow = {
+  field_id: number
+  field_name?: string | null
+  area_acres: number
+  station_id: number | null
+  coverage_status: string
+  nearest_station_id: number | null
+  distance_to_station_m: number | null
+}
+
+/**
+ * Refuse anything the coverage rules do not allow. Returns a response to send
+ * back, or null when the fields are fine to book.
+ *
+ * The same three questions are asked again in booking-verify-payment.ts, after
+ * the money has moved — the client is never the authority on which station
+ * serves a field, and the answer can change between quote and payment if an
+ * admin narrows a station in the meantime.
+ *
+ * (Deliberately duplicated rather than shared: every function in this directory
+ * is self-contained, and Netlify treats loose files in `netlify/functions/` as
+ * functions in their own right.)
+ */
+async function assertCoverage(fields: CoverageRow[], claimedStationId: number) {
+  const reject = (statusCode: number, payload: Record<string, unknown>) => ({
+    statusCode,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+  // 1. every field must actually be served by a station
+  const uncovered = fields.filter((f) => f.coverage_status !== 'Covered' || !f.station_id)
+  if (uncovered.length) {
+    const f = uncovered[0]
+    const label = f.field_name ? `"${f.field_name}"` : `#${f.field_id}`
+    return reject(409, {
+      detail: f.coverage_status === 'Pending'
+        ? `We are still checking which base station serves ${label}. Please try again shortly.`
+        : `We do not operate in the area around ${label} yet, so it cannot be scheduled. Your field is saved and our team has been notified.`,
+      coverage_status: f.coverage_status,
+      nearest_station: f.nearest_station_id,
+      distance_m: f.distance_to_station_m,
+      uncovered_fields: uncovered.map((u) => ({ field_id: u.field_id, field_name: u.field_name ?? null, coverage_status: u.coverage_status })),
+    })
+  }
+
+  // 2. one booking, one base station
+  const stationIds = [...new Set(fields.map((f) => Number(f.station_id)))]
+  if (stationIds.length > 1) {
+    return reject(409, {
+      detail: 'These fields are served by different base stations and cannot share one spray slot. Please book each group separately.',
+      reason: 'mixed_stations',
+      station_ids: stationIds,
+    })
+  }
+
+  // 3. the station the client named must be the one that actually serves them
+  if (Number(claimedStationId) !== stationIds[0]) {
+    return reject(409, {
+      detail: 'These fields are served by a different base station than the one requested. Please start the booking again.',
+      reason: 'station_mismatch',
+      assigned_station_id: stationIds[0],
+    })
+  }
+
+  // 4. the station must still be inside the acreage an admin signed it up for
+  const { data: cov } = await supabase
+    .from('v_station_coverage')
+    .select('station_id, status, accepts_new_fields, assigned_acres, service_capacity_acres')
+    .eq('station_id', stationIds[0])
+    .single()
+
+  if (!cov) return reject(404, { detail: 'Base station not found' })
+  if (cov.status !== 'Active') return reject(409, { detail: `Base station is ${cov.status} and cannot take bookings right now.` })
+
+  if (Number(cov.assigned_acres) > Number(cov.service_capacity_acres)) {
+    return reject(409, {
+      detail: `Base station ${cov.station_id} is carrying ${Number(cov.assigned_acres).toFixed(1)} acres against a ${Number(cov.service_capacity_acres).toFixed(0)} acre limit. Our team has to rebalance it before new sprays can be scheduled.`,
+      reason: 'station_over_capacity',
+      assigned_acres: Number(cov.assigned_acres),
+      capacity_acres: Number(cov.service_capacity_acres),
+    })
+  }
+
+  return null
+}
+
 export const handler: Handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers: corsHeaders }
   if (event.httpMethod !== 'POST') {
@@ -145,13 +232,29 @@ export const handler: Handler = async (event) => {
   // 2. Sum field areas
   const { data: fields } = await supabase
     .from('fields')
-    .select('field_id, area_acres')
+    .select('field_id, field_name, area_acres, station_id, coverage_status, nearest_station_id, distance_to_station_m')
     .in('field_id', field_ids)
     .eq('is_verified', true)
 
   if (!fields?.length) {
     return { statusCode: 422, headers: corsHeaders, body: JSON.stringify({ detail: 'No verified fields found' }) }
   }
+
+  // Every id the client asked for must have come back verified — otherwise we
+  // would price and schedule a smaller job than the farmer is about to pay for.
+  const foundIds = new Set(fields.map((f) => Number(f.field_id)))
+  const missing = field_ids.filter((id) => !foundIds.has(Number(id)))
+  if (missing.length) {
+    return {
+      statusCode: 422,
+      headers: corsHeaders,
+      body: JSON.stringify({ detail: `Field${missing.length > 1 ? 's' : ''} ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} not verified yet, so they cannot be booked.` }),
+    }
+  }
+
+  // ── Coverage re-check (server-side, never trust the client) ──────────────
+  const coverageCheck = await assertCoverage(fields, station_id)
+  if (coverageCheck) return coverageCheck
 
   const totalAcres = fields.reduce((s, f) => s + Number(f.area_acres), 0)
   
@@ -179,13 +282,18 @@ export const handler: Handler = async (event) => {
   // 3. Conflict check — no overlapping bookings for this drone/station
   const { data: conflicts } = await supabase
     .from('bookings')
-    .select('booking_id')
+    .select('booking_id, drone_id')
     .eq('station_id', station_id)
     .in('service_status', ['Pending', 'Confirmed', 'In_Progress', 'On_Hold'])
     .lt('scheduled_start', endDt.toISOString())
     .gt('scheduled_end',   startDt.toISOString())
 
-  if (conflicts && conflicts.length > 0) {
+  // Per drone, like booking-slots: another drone's job does not take this slot.
+  // A booking with no drone recorded blocks every drone.
+  const blocking = (conflicts ?? []).filter(
+    (c) => c.drone_id == null || Number(c.drone_id) === Number(drone_id),
+  )
+  if (blocking.length > 0) {
     return { statusCode: 409, headers: corsHeaders, body: JSON.stringify({ detail: 'Slot no longer available. Please refresh.' }) }
   }
 

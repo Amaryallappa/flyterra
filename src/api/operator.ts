@@ -1,6 +1,7 @@
 /**
  * Operator API — uses Supabase client for reads, Netlify functions for service-role writes.
  */
+import { istDays, istToday } from '@/utils/istRange'
 import { supabase } from './supabase'
 
 // ── Auth helper ───────────────────────────────────────────────────────────────
@@ -33,7 +34,7 @@ export const operatorApi = {
       `)
       .eq('is_verified', false)
       .order('created_at', { ascending: false })
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return data ?? []
   },
 
@@ -47,7 +48,7 @@ export const operatorApi = {
       `)
       .eq('is_verified', true)
       .order('verification_date', { ascending: false })
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return data ?? []
   },
 
@@ -58,17 +59,54 @@ export const operatorApi = {
       .select('field_name, boundary_coordinates, area_acres')
       .eq('field_id', fieldId)
       .single()
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return data
   },
 
   listStations: async () => {
+    // last_known_lat/lng are needed by the mission planner: the base→field
+    // transit starts at the station's landing pad, not at the field.
     const { data, error } = await supabase
       .from('base_stations')
-      .select('station_id, station_serial_no, status')
+      .select('station_id, station_serial_no, status, last_known_lat, last_known_lng')
       .order('station_serial_no', { ascending: true })
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return data ?? []
+  },
+
+  /** Upload three generated `.waypoints` documents and verify the field in one
+   *  go. Same storage layout and same `/api/operator-actions` call as the manual
+   *  upload path — only the bytes differ, because the planner wrote them. */
+  verifyFieldWithGeneratedMissions: async (
+    fieldId: number,
+    stationId: number,
+    missions: { base_to_field: string; field_to_base: string; polygon_spray: string },
+  ) => {
+    const colMap: Record<keyof typeof missions, string> = {
+      base_to_field: 'base_to_field_file_path',
+      field_to_base: 'field_to_base_file_path',
+      polygon_spray: 'mission_file_path',
+    }
+    const patch: Record<string, string> = {}
+    const stamp = Date.now()
+
+    for (const key of Object.keys(missions) as Array<keyof typeof missions>) {
+      const text = missions[key]
+      if (!text || !text.startsWith('QGC WPL 110')) {
+        throw new Error(`Generated ${key} mission is not a QGC WPL 110 document — refusing to upload it.`)
+      }
+      const path = `field_${fieldId}/${key}_${stamp}.waypoints`
+      const { error: uploadErr } = await supabase.storage.from('missions')
+        .upload(path, new Blob([text], { type: 'text/plain' }), {
+          contentType: 'text/plain', cacheControl: '3600', upsert: false,
+        })
+      if (uploadErr) throw new Error(`Upload failed for ${key}: ${uploadErr.message}`)
+      patch[colMap[key]] = path
+    }
+
+    return authPost('/api/operator-actions', {
+      action: 'verify_field', field_id: fieldId, station_id: stationId, ...patch,
+    })
   },
 
   verifyField: async (fieldId: number, stationId: number, fd: FormData) => {
@@ -87,8 +125,7 @@ export const operatorApi = {
       if (file && file.size > 0) {
         const ext = file.name.split('.').pop() || 'waypoints'
         const path = `field_${fieldId}/${key}_${Date.now()}.${ext}`
-        console.log(`Uploading mission file to path: ${path}`, file)
-        
+
         // Convert File to Blob explicitly for better compatibility
         const arrayBuffer = await file.arrayBuffer()
         const blob = new Blob([arrayBuffer], { type: file.type || 'application/octet-stream' })
@@ -121,10 +158,7 @@ export const operatorApi = {
   // ── Bookings / Jobs ──────────────────────────────────────────────────────
 
   getTodayJobs: async () => {
-    const todayStart = new Date()
-    todayStart.setHours(0, 0, 0, 0)
-    const todayEnd = new Date()
-    todayEnd.setHours(23, 59, 59, 999)
+    const today = istToday()
 
     const { data, error } = await supabase
       .from('bookings')
@@ -135,11 +169,11 @@ export const operatorApi = {
         drones(drone_id, drone_serial_no, drone_companion_url),
         base_stations(station_id, station_serial_no, status)
       `)
-      .gte('scheduled_start', todayStart.toISOString())
-      .lte('scheduled_start', todayEnd.toISOString())
+      .gte('scheduled_start', today.start)
+      .lt('scheduled_start', today.end)
       .order('scheduled_start', { ascending: true })
 
-    if (error) throw new Error(error.message)
+    if (error) throw error
 
     return (data ?? []).map((b) => {
       const fields = (b.booking_fields as unknown as Array<{ spray_order: number; fields: { field_id: number; field_name: string; area_acres: number } }>) ?? []
@@ -166,13 +200,7 @@ export const operatorApi = {
   },
 
   getUpcomingJobs: async () => {
-    const tomorrow = new Date()
-    tomorrow.setDate(tomorrow.getDate() + 1)
-    tomorrow.setHours(0, 0, 0, 0)
-
-    const nextWeek = new Date()
-    nextWeek.setDate(nextWeek.getDate() + 7)
-    nextWeek.setHours(23, 59, 59, 999)
+    const nextSevenDays = istDays(1, 7)
 
     const { data, error } = await supabase
       .from('bookings')
@@ -183,12 +211,12 @@ export const operatorApi = {
         drones(drone_id, drone_serial_no, drone_companion_url),
         base_stations(station_id, station_serial_no, status)
       `)
-      .gte('scheduled_start', tomorrow.toISOString())
-      .lte('scheduled_start', nextWeek.toISOString())
+      .gte('scheduled_start', nextSevenDays.start)
+      .lt('scheduled_start', nextSevenDays.end)
       .in('service_status', ['Pending', 'Confirmed'])
       .order('scheduled_start', { ascending: true })
 
-    if (error) throw new Error(error.message)
+    if (error) throw error
 
     return (data ?? []).map((b) => {
       const fields = (b.booking_fields as unknown as Array<{ spray_order: number; fields: { field_id: number; field_name: string; area_acres: number } }>) ?? []
@@ -226,7 +254,7 @@ export const operatorApi = {
       `)
       .eq('booking_id', bookingId)
       .single()
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return data
   },
 
@@ -244,7 +272,7 @@ export const operatorApi = {
       .order('scheduled_start', { ascending: false })
       .limit(200)
 
-    if (error) throw new Error(error.message)
+    if (error) throw error
 
     return (data ?? []).map((b) => {
       const fields = (b.booking_fields as unknown as Array<{ spray_order: number; fields: { field_id: number; field_name: string; area_acres: number } }>) ?? []
@@ -279,7 +307,7 @@ export const operatorApi = {
       .update({ service_status: 'Confirmed' })
       .eq('booking_id', bookingId)
       .eq('service_status', 'On_Hold')
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return { ok: true }
   },
 
@@ -292,7 +320,7 @@ export const operatorApi = {
       .select('booking_id, service_status, actual_start, actual_end')
       .eq('booking_id', bookingId)
       .single()
-    if (bErr) throw new Error(bErr.message)
+    if (bErr) throw bErr
 
     const { data: ops, error: oErr } = await supabase
       .from('operations')
@@ -303,7 +331,7 @@ export const operatorApi = {
       `)
       .eq('booking_id', bookingId)
       .order('spray_order', { ascending: true })
-    if (oErr) throw new Error(oErr.message)
+    if (oErr) throw oErr
 
     const operations = (ops ?? []).map((op) => {
       const field = op.fields as unknown as ({ field_name: string; area_acres: number } | null)
@@ -350,7 +378,7 @@ export const operatorApi = {
       .from('drones')
       .select('*, base_stations(station_serial_no, status)')
       .order('drone_id', { ascending: true })
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return data ?? []
   },
 

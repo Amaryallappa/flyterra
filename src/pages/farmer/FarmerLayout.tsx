@@ -1,9 +1,10 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom'
+import { NavLink, useNavigate, Link } from 'react-router-dom'
 import {
-  LayoutDashboard, Map, CalendarPlus, ClipboardList, User, LogOut, Menu, X
+  LayoutDashboard, Map, CalendarPlus, ClipboardList, User, LogOut, Menu, X, ShieldAlert, ArrowLeft
 } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
+import { PageOutlet } from '@/components/PageOutlet'
 
 const nav = [
   { to: '/farmer',          icon: LayoutDashboard, label: 'Dashboard',  end: true },
@@ -40,7 +41,7 @@ export default function FarmerLayout() {
 
         {/* User badge */}
         <div className="px-4 py-3 mx-3 mt-3 bg-brand-50 rounded-lg">
-          <p className="text-xs text-brand-600 font-medium">Farmer Account</p>
+          <p className="text-xs text-brand-600 font-medium">{user?.role === 'Admin' ? 'Admin (farmer view)' : 'Farmer Account'}</p>
           <p className="text-sm font-semibold text-gray-900 truncate">{user?.full_name ?? user?.username}</p>
         </div>
 
@@ -87,9 +88,24 @@ export default function FarmerLayout() {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-4 lg:p-6 page-enter">
-          <Outlet />
-        </main>
+        {/* An Admin is allowed in here (they hold every farmer permission), but
+            the data below is still read as THEIR OWN account, so say so loudly. */}
+        {user?.role === 'Admin' && (
+          <div data-testid="admin-in-farmer-banner"
+            className="flex flex-wrap items-center gap-2 bg-amber-100 border-b border-amber-300 text-amber-900 px-4 lg:px-6 py-2.5">
+            <ShieldAlert size={16} className="shrink-0" />
+            <span className="text-sm font-semibold">Viewing as Admin — farmer area.</span>
+            <span className="text-xs">
+              Fields and bookings here are the ones owned by your own admin account, not a farmer's.
+              Use Admin → Farmers to open a specific farmer's records.
+            </span>
+            <Link to="/admin" className="ml-auto text-xs font-bold underline flex items-center gap-1 whitespace-nowrap">
+              <ArrowLeft size={12} /> Back to admin
+            </Link>
+          </div>
+        )}
+
+        <PageOutlet />
       </div>
     </div>
   )

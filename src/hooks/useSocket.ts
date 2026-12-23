@@ -1,5 +1,7 @@
 import { useEffect, useRef, useCallback, useState } from 'react'
-import { io, Socket } from 'socket.io-client'
+// NOTE: this hook uses the browser's native WebSocket. It used to import
+// `io` and `Socket` from socket.io-client without ever referencing them,
+// which pulled the whole library into the bundle for nothing.
 
 /**
  * useSocket: Returns a socket connection.

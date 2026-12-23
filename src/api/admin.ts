@@ -3,6 +3,7 @@
  * All mutation helpers use the same auth pattern as OperatorsPage.adminPost():
  *   fetch(url) + Authorization: Bearer <supabase session token>
  */
+import { isInRange, istDate, istThisMonth, istThisWeek, istToday, type TimeRange } from '@/utils/istRange'
 import { supabase } from './supabase'
 
 // ── Auth helper ───────────────────────────────────────────────────────────────
@@ -23,7 +24,7 @@ async function authPost(endpoint: string, body: any) {
   try {
     data = text ? JSON.parse(text) : {}
   } catch {
-    throw new Error(`Server returned invalid response: ${res.status}`)
+    throw new Error(`The server did not answer properly (${res.status}). Please try again shortly.`)
   }
 
   if (!res.ok) {
@@ -32,61 +33,144 @@ async function authPost(endpoint: string, body: any) {
   return data
 }
 
+// ── Row shapes ────────────────────────────────────────────────────────────────
+
+interface Profile { full_name: string | null; mobile_number: string | null }
+
+export interface UserRow extends Profile {
+  account_id: string
+  username: string
+  role: 'Farmer' | 'Operator' | 'Admin'
+  is_active: boolean
+  created_at: string
+}
+
+export interface FarmerRow extends Profile {
+  farmer_id: string
+  is_active: boolean
+  created_at: string | null
+}
+
+/** A linked row arrives as an object or as a list of one, depending on how the
+ *  database describes the link. */
+function one<T>(linked: unknown): T | null {
+  return ((Array.isArray(linked) ? linked[0] : linked) as T | undefined) ?? null
+}
+
+// ── Booking notes ─────────────────────────────────────────────────────────────
+
+/** On a paid booking `notes` holds the payment receipt as JSON, with the reason
+ *  an admin gave added to it. On any other booking it is just that reason. */
+export function readBookingNotes(notes: string | null): { receipt?: Record<string, string>; reason?: string } {
+  if (!notes) return {}
+  try {
+    const receipt = JSON.parse(notes)
+    if (receipt?.razorpay_order_id) return { receipt, reason: receipt.reason }
+  } catch {
+    // Not JSON, so somebody typed it.
+  }
+  return { reason: notes }
+}
+
+/** What to save as `notes` without losing the receipt a refund would need. */
+function notesWithReason(notes: string | null, reason: string): string {
+  const { receipt } = readBookingNotes(notes)
+  return receipt ? JSON.stringify({ ...receipt, reason }) : reason
+}
+
 // ── Dashboard ─────────────────────────────────────────────────────────────────
+
+/** Asks how many rows there are, without downloading them. */
+const rowsIn = (table: string, idColumn: string) =>
+  supabase.from(table).select(idColumn, { count: 'exact', head: true })
+
+const bookingsIn = ({ start, end }: TimeRange) =>
+  rowsIn('bookings', 'booking_id').gte('scheduled_start', start).lt('scheduled_start', end)
+
+/** Throws when no count came back, so a failed request never reads as 0. */
+async function countOf(query: PromiseLike<{ count: number | null; error: unknown }>): Promise<number> {
+  const { count, error } = await query
+  if (error || count === null) throw error ?? new Error('The server did not return a count.')
+  return count
+}
+
+/** Revenue is a sum, so it needs the rows. Read in pages: one request returns
+ *  at most 1000 of them. */
+async function completedBookings({ start, end }: TimeRange) {
+  const rows: Array<{ total_cost: number; scheduled_start: string }> = []
+  for (;;) {
+    const { data, count, error } = await supabase
+      .from('bookings')
+      .select('total_cost, scheduled_start', { count: 'exact' })
+      .eq('service_status', 'Completed')
+      .gte('scheduled_start', start)
+      .lt('scheduled_start', end)
+      .order('booking_id')
+      .range(rows.length, rows.length + 999)
+    if (error) throw error
+    rows.push(...data)
+    if (data.length === 0 || rows.length >= (count ?? 0)) return rows
+  }
+}
 
 export const adminApi = {
   getDashboard: async () => {
-    const [
-      { data: stations },
-      { data: drones },
-      { data: batteries },
-      { data: farmers },
-      { data: operators },
-      { data: activeOps },
-      { data: todayBookings },
-      { data: weekBookings },
-      { data: monthBookings },
-    ] = await Promise.all([
-      supabase.from('base_stations').select('station_id, status'),
-      supabase.from('drones').select('drone_id, status'),
-      supabase.from('batteries').select('battery_id'),
-      supabase.from('farmers').select('farmer_id', { count: 'exact', head: false }),
-      supabase.from('operators').select('operator_id', { count: 'exact', head: false }),
-      supabase.from('operations').select('operation_id').eq('status', 'In_Progress'),
-      supabase.from('bookings').select('booking_id, service_status, total_cost, scheduled_start')
-        .gte('scheduled_start', new Date(new Date().setHours(0, 0, 0, 0)).toISOString())
-        .lt('scheduled_start', new Date(new Date().setHours(23, 59, 59, 999)).toISOString()),
-      supabase.from('bookings').select('booking_id, service_status, total_cost, scheduled_start')
-        .gte('scheduled_start', (() => { const d = new Date(); d.setDate(d.getDate() - d.getDay()); d.setHours(0,0,0,0); return d.toISOString() })()),
-      supabase.from('bookings').select('booking_id, service_status, total_cost, scheduled_start')
-        .gte('scheduled_start', (() => { const d = new Date(); d.setDate(1); d.setHours(0,0,0,0); return d.toISOString() })()),
-    ])
+    const now = new Date()
+    const today = istToday(now)
+    const week = istThisWeek(now)
+    const month = istThisMonth(now)
 
-    function periodStats(rows: Array<{ service_status: string; total_cost: number }> | null) {
-      const list = rows ?? []
+    // A week can reach outside the month, so read both at once and split below.
+    const completed = completedBookings({
+      start: week.start < month.start ? week.start : month.start,
+      end: week.end > month.end ? week.end : month.end,
+    })
+
+    const periodStats = async (period: TimeRange) => {
+      const [bookings, cancelled, completedRows] = await Promise.all([
+        countOf(bookingsIn(period)),
+        countOf(bookingsIn(period).eq('service_status', 'Cancelled')),
+        completed,
+      ])
+      const done = completedRows.filter((b) => isInRange(b.scheduled_start, period))
       return {
-        bookings:  list.length,
-        completed: list.filter((r) => r.service_status === 'Completed').length,
-        cancelled: list.filter((r) => r.service_status === 'Cancelled').length,
-        revenue:   list.filter((r) => r.service_status === 'Completed').reduce((s, r) => s + Number(r.total_cost), 0),
+        bookings,
+        completed: done.length,
+        cancelled,
+        revenue: done.reduce((sum, b) => sum + Number(b.total_cost), 0),
       }
     }
 
-    const inProgressBookings = (weekBookings ?? []).filter((b) => b.service_status === 'In_Progress').length
+    const [
+      total_stations, active_stations,
+      total_drones, active_drones,
+      total_batteries, total_farmers, total_operators,
+      active_operations, in_progress_bookings,
+      todayStats, weekStats, monthStats,
+    ] = await Promise.all([
+      countOf(rowsIn('base_stations', 'station_id')),
+      countOf(rowsIn('base_stations', 'station_id').eq('status', 'Active')),
+      countOf(rowsIn('drones', 'drone_id')),
+      countOf(rowsIn('drones', 'drone_id').eq('status', 'Active')),
+      countOf(rowsIn('batteries', 'battery_id')),
+      countOf(rowsIn('farmers', 'farmer_id')),
+      countOf(rowsIn('operators', 'operator_id')),
+      countOf(rowsIn('operations', 'operation_id').eq('status', 'In_Progress')),
+      // Whenever it was scheduled: a job stuck since last month is still running.
+      countOf(rowsIn('bookings', 'booking_id').eq('service_status', 'In_Progress')),
+      periodStats(today),
+      periodStats(week),
+      periodStats(month),
+    ])
 
     return {
-      total_stations:  (stations ?? []).length,
-      active_stations: (stations ?? []).filter((s) => s.status === 'Active').length,
-      total_drones:    (drones ?? []).length,
-      active_drones:   (drones ?? []).filter((d) => d.status === 'Active').length,
-      total_batteries: (batteries ?? []).length,
-      total_farmers:   (farmers ?? []).length,
-      total_operators: (operators ?? []).length,
-      active_operations:    (activeOps ?? []).length,
-      in_progress_bookings: inProgressBookings,
-      today:      periodStats(todayBookings),
-      this_week:  periodStats(weekBookings),
-      this_month: periodStats(monthBookings),
+      total_stations, active_stations,
+      total_drones, active_drones,
+      total_batteries, total_farmers, total_operators,
+      active_operations, in_progress_bookings,
+      today: todayStats,
+      this_week: weekStats,
+      this_month: monthStats,
     }
   },
 
@@ -97,7 +181,7 @@ export const adminApi = {
       .from('base_stations')
       .select('*')
       .order('station_id', { ascending: true })
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return data ?? []
   },
 
@@ -116,11 +200,12 @@ export const adminApi = {
       price_per_acre: Number(d.price_per_acre) || 550,
       daily_start_time: d.daily_start_time || '06:00',
       daily_end_time: d.daily_end_time || '18:00',
+      cover_open_time: d.cover_open_time || d.daily_start_time || '06:00',
       area_per_refill: Number(d.area_per_refill) || 10,
     }).select().single()
     if (error) {
       console.error('Supabase error creating station:', error)
-      throw new Error(error.message)
+      throw error
     }
     return data
   },
@@ -149,15 +234,16 @@ export const adminApi = {
     if (d.price_per_acre !== undefined) patch.price_per_acre = Number(d.price_per_acre)
     if (d.daily_start_time !== undefined) patch.daily_start_time = d.daily_start_time
     if (d.daily_end_time !== undefined) patch.daily_end_time = d.daily_end_time
+    if (d.cover_open_time) patch.cover_open_time = d.cover_open_time
     if (d.area_per_refill !== undefined) patch.area_per_refill = Number(d.area_per_refill)
 
     const { error } = await supabase.from('base_stations').update(patch).eq('station_id', id)
-    if (error) throw new Error(error.message)
+    if (error) throw error
   },
 
   deleteStation: async (id: number) => {
     const { error } = await supabase.from('base_stations').delete().eq('station_id', id)
-    if (error) throw new Error(error.message)
+    if (error) throw error
   },
 
   getStationHealth: async (id: number) => {
@@ -169,7 +255,7 @@ export const adminApi = {
       .limit(1)
       .single()
 
-    if (error && error.code !== 'PGRST116') throw new Error(error.message)
+    if (error && error.code !== 'PGRST116') throw error
 
     // Also get station basic info
     const { data: station } = await supabase
@@ -215,24 +301,24 @@ export const adminApi = {
       .from('drones')
       .select('*')
       .order('drone_id', { ascending: true })
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return data ?? []
   },
 
   createDrone: async (d: any) => {
     const { data, error } = await supabase.from('drones').insert(d).select().single()
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return data
   },
 
   updateDrone: async (id: number, d: any) => {
     const { error } = await supabase.from('drones').update(d).eq('drone_id', id)
-    if (error) throw new Error(error.message)
+    if (error) throw error
   },
 
   deleteDrone: async (id: number) => {
     const { error } = await supabase.from('drones').delete().eq('drone_id', id)
-    if (error) throw new Error(error.message)
+    if (error) throw error
   },
 
   // ── Batteries ─────────────────────────────────────────────────────────────
@@ -242,24 +328,24 @@ export const adminApi = {
       .from('batteries')
       .select('*, base_stations(station_serial_no)')
       .order('battery_id', { ascending: true })
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return data ?? []
   },
 
   createBattery: async (d: any) => {
     const { data, error } = await supabase.from('batteries').insert(d).select().single()
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return data
   },
 
   updateBattery: async (id: number, d: any) => {
     const { error } = await supabase.from('batteries').update(d).eq('battery_id', id)
-    if (error) throw new Error(error.message)
+    if (error) throw error
   },
 
   deleteBattery: async (id: number) => {
     const { error } = await supabase.from('batteries').delete().eq('battery_id', id)
-    if (error) throw new Error(error.message)
+    if (error) throw error
   },
 
   getBatteryDetail: async (id: number) => {
@@ -268,77 +354,62 @@ export const adminApi = {
       .select('*, base_stations(station_serial_no, status)')
       .eq('battery_id', id)
       .single()
-    if (error) throw new Error(error.message)
-    return data
+    if (error) throw error
+    return { ...data, station_serial_no: one<{ station_serial_no: string }>(data.base_stations)?.station_serial_no ?? null }
   },
 
   // ── Users ─────────────────────────────────────────────────────────────────
 
-  listUsers: async (params?: { role?: string }): Promise<any> => {
-    const role = params?.role
+  /** Every account once, with the role it has today. The name and mobile number
+   *  live in the profile for that role; an account that changed role has two. */
+  listUsers: async (role?: string): Promise<UserRow[]> => {
+    let query = supabase
+      .from('accounts')
+      .select(`
+        account_id, username, role, is_active, created_at,
+        farmers(full_name, mobile_number),
+        operators(full_name, mobile_number)
+      `)
+    if (role) query = query.eq('role', role)
 
-    if (role === 'Farmer' || !role) {
-      const { data, error } = await supabase
-        .from('farmers')
-        .select('farmer_id, full_name, mobile_number, email, accounts(username, role, is_active, created_at)')
-        .order('full_name', { ascending: true })
-      if (error) throw new Error(error.message)
-      const farmers = (data ?? []).map((f) => {
-        const accArr = f.accounts as any
-        const acc = Array.isArray(accArr) ? accArr[0] : accArr
-        return { 
-          account_id: f.farmer_id, 
-          full_name: f.full_name, 
-          mobile_number: f.mobile_number,
-          email: f.email, 
-          role: 'Farmer' as const, 
-          username: acc?.username ?? '', 
-          is_active: acc?.is_active ?? true,
-          created_at: acc?.created_at ?? '' 
+    const { data, error } = await query
+    if (error) throw error
+    return (data ?? [])
+      .map(({ farmers, operators, ...account }) => {
+        const profile = one<Profile>(account.role === 'Operator' ? operators : farmers)
+        return {
+          ...account,
+          full_name: profile?.full_name ?? null,
+          mobile_number: profile?.mobile_number ?? null,
         }
       })
-      if (role === 'Farmer') return farmers
-    }
+      .sort((a, b) => (a.full_name || a.username).localeCompare(b.full_name || b.username))
+  },
 
-    if (role === 'Operator' || !role) {
-      const { data, error } = await supabase
-        .from('operators')
-        .select('operator_id, full_name, mobile_number, email, assigned_base_station_id, accounts(username, role, is_active, created_at)')
-        .order('full_name', { ascending: true })
-      if (error) throw new Error(error.message)
-      const operators = (data ?? []).map((o) => {
-        const accArr = o.accounts as any
-        const acc = Array.isArray(accArr) ? accArr[0] : accArr
-        return { 
-          account_id: o.operator_id, 
-          full_name: o.full_name, 
-          mobile_number: o.mobile_number,
-          email: o.email, 
-          role: 'Operator' as const, 
-          username: acc?.username ?? '', 
-          is_active: acc?.is_active ?? true,
-          created_at: acc?.created_at ?? '', 
-          assigned_base_station_id: o.assigned_base_station_id 
-        }
-      })
-      if (role === 'Operator') return operators
-      // For 'all' merge
-      const farmerRows = await adminApi.listUsers({ role: 'Farmer' })
-      return [...farmerRows, ...operators]
-    }
-
-    if (role === 'Admin') return []
-    return []
+  listFarmers: async (): Promise<FarmerRow[]> => {
+    const { data, error } = await supabase
+      .from('farmers')
+      .select('farmer_id, full_name, mobile_number, accounts(is_active, created_at)')
+      .order('full_name', { ascending: true })
+    if (error) throw error
+    return (data ?? []).map(({ accounts, ...farmer }) => {
+      const account = one<{ is_active: boolean; created_at: string }>(accounts)
+      return {
+        ...farmer,
+        is_active: account?.is_active ?? true,
+        created_at: account?.created_at ?? null,
+      }
+    })
   },
 
   deactivateUser: async (id: string) => {
     const { error } = await supabase.from('accounts').update({ is_active: false }).eq('account_id', id)
-    if (error) throw new Error(error.message)
+    if (error) throw error
   },
 
   activateUser: async (id: string) => {
     const { error } = await supabase.from('accounts').update({ is_active: true }).eq('account_id', id)
-    if (error) throw new Error(error.message)
+    if (error) throw error
   },
 
   createOperator: (d: unknown) =>
@@ -375,39 +446,39 @@ export const adminApi = {
       .order('scheduled_start', { ascending: false })
 
     if (params?.service_status) query = query.eq('service_status', params.service_status)
-    if (params?.from_date) query = query.gte('scheduled_start', params.from_date)
-    if (params?.to_date) query = query.lte('scheduled_start', params.to_date)
+    if (params?.from_date) query = query.gte('scheduled_start', istDate(params.from_date).start)
+    if (params?.to_date) query = query.lt('scheduled_start', istDate(params.to_date).end)
 
     const { data, error } = await query
-    if (error) throw new Error(error.message)
+    if (error) throw error
     
     return (data ?? []).map((b: any) => ({
       ...b,
-      farmers:       Array.isArray(b.farmers) ? b.farmers[0] : b.farmers,
-      drones:        Array.isArray(b.drones) ? b.drones[0] : b.drones,
-      base_stations: Array.isArray(b.base_stations) ? b.base_stations[0] : b.base_stations,
+      farmers:       one(b.farmers),
+      drones:        one(b.drones),
+      base_stations: one(b.base_stations),
     }))
   },
 
-  cancelBooking: async (id: number, reason?: string) => {
+  cancelBooking: async (b: { booking_id: number; notes: string | null }, reason: string) => {
     const { error } = await supabase.from('bookings').update({
       service_status: 'Cancelled',
-      notes: reason ?? null,
-    }).eq('booking_id', id)
-    if (error) throw new Error(error.message)
+      ...(reason && { notes: notesWithReason(b.notes, reason) }),
+    }).eq('booking_id', b.booking_id)
+    if (error) throw error
   },
 
-  holdBooking: async (id: number, reason?: string) => {
+  holdBooking: async (b: { booking_id: number; notes: string | null }, reason: string) => {
     const { error } = await supabase.from('bookings').update({
       service_status: 'On_Hold',
-      notes: reason ?? null,
-    }).eq('booking_id', id)
-    if (error) throw new Error(error.message)
+      ...(reason && { notes: notesWithReason(b.notes, reason) }),
+    }).eq('booking_id', b.booking_id)
+    if (error) throw error
   },
 
   releaseBooking: async (id: number) => {
     const { error } = await supabase.from('bookings').update({ service_status: 'Confirmed' }).eq('booking_id', id)
-    if (error) throw new Error(error.message)
+    if (error) throw error
   },
 
   // ── Farmers ───────────────────────────────────────────────────────────────
@@ -418,15 +489,17 @@ export const adminApi = {
       .select(`
         farmer_id, full_name, mobile_number, email, address, wallet_balance,
         accounts(username, is_active, created_at),
-        bookings(booking_id, station_id, drone_id, service_status, scheduled_start, scheduled_end, total_cost, notes, created_at),
-        fields(*, base_stations(station_serial_no))
+        bookings(
+          booking_id, station_id, drone_id, service_status, scheduled_start, scheduled_end, total_cost, notes,
+          created_at, booking_fields(spray_order)
+        ),
+        fields(*, base_stations!fields_station_id_fkey(station_serial_no))
       `)
       .eq('farmer_id', id)
       .single()
-    if (error) throw new Error(error.message)
+    if (error) throw error
 
-    const accArr = data.accounts as any
-    const acc = Array.isArray(accArr) ? accArr[0] : accArr
+    const acc = one<{ username: string; is_active: boolean; created_at: string }>(data.accounts)
 
     return {
       farmer_id: data.farmer_id,
@@ -440,45 +513,46 @@ export const adminApi = {
       created_at: acc?.created_at ?? '',
       bookings: (data.bookings ?? []).map((b: any) => ({
         ...b,
-        fields_count: 0,
+        fields_count: b.booking_fields.length,
       })),
       fields: (data.fields ?? []).map((f: any) => {
-        const station = Array.isArray(f.base_stations) ? f.base_stations[0] : f.base_stations
         return {
           ...f,
-          station_serial_no: station?.station_serial_no ?? null,
+          station_serial_no: one<{ station_serial_no: string }>(f.base_stations)?.station_serial_no ?? null,
           has_missions: !!(f.base_to_field_file_path && f.field_to_base_file_path && f.mission_file_path)
         }
       })
     }
   },
 
-  updateFarmerWallet: async (id: string, newBalance: number, reason?: string) => {
-    const { data: farmer } = await supabase
+  updateFarmerWallet: async (id: string, newBalance: number) => {
+    const { data: farmer, error: readError } = await supabase
       .from('farmers')
       .select('wallet_balance')
       .eq('farmer_id', id)
       .single()
+    if (readError) throw readError
 
-    const currentBalance = Number(farmer?.wallet_balance ?? 0)
-    const delta = newBalance - currentBalance
+    const { error } = await supabase.from('farmers').update({ wallet_balance: newBalance }).eq('farmer_id', id)
+    if (error) throw error
 
-    await supabase.from('wallet_transactions').insert({
+    const delta = newBalance - Number(farmer.wallet_balance)
+    const { error: historyError } = await supabase.from('wallet_transactions').insert({
       farmer_id: id,
       type: delta >= 0 ? 'Deposit' : 'Withdrawal',
       amount: Math.abs(delta),
-      reference_id: reason ?? 'Admin adjustment',
+      reference_id: 'Admin adjustment',
     })
-
-    const { error } = await supabase.from('farmers').update({ wallet_balance: newBalance }).eq('farmer_id', id)
-    if (error) throw new Error(error.message)
+    if (historyError) {
+      throw new Error("The balance was changed, but the change is missing from the farmer's transaction history.")
+    }
   },
 
   // ── Field management ──────────────────────────────────────────────────────
 
   updateFieldStation: async (fieldId: number, stationId: number | null) => {
     const { error } = await supabase.from('fields').update({ station_id: stationId }).eq('field_id', fieldId)
-    if (error) throw new Error(error.message)
+    if (error) throw error
   },
 
   uploadFieldMissions: async (fieldId: number, fd: FormData) => {
@@ -522,7 +596,7 @@ export const adminApi = {
     const { data, error } = await supabase.storage
       .from('missions')
       .createSignedUrl(path, 3600)
-    if (error) throw new Error(error.message)
+    if (error) throw error
     return data.signedUrl
   },
 
@@ -533,7 +607,7 @@ export const adminApi = {
       .from('system_settings')
       .select('key, value')
       .in('key', ['razorpay_key_id', 'razorpay_key_secret'])
-    if (error) throw new Error(error.message)
+    if (error) throw error
     const map: Record<string, string> = {}
     ;(data ?? []).forEach((row) => { map[row.key] = row.value })
     return {

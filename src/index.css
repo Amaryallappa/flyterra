@@ -6,12 +6,39 @@
   * {
     @apply box-border;
   }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
     @apply font-sans antialiased bg-white text-neutral-900 selection:bg-neutral-900 selection:text-white;
+    /* The landing page overflowed sideways at tablet widths. Nothing in this
+       product is meant to scroll horizontally at the document level. */
+    overflow-x: hidden;
   }
+
   h1, h2, h3, h4, h5, h6 {
     @apply font-semibold leading-tight tracking-tight text-neutral-900;
   }
+
+  /* A visible focus ring everywhere, for anything that can be focused.
+     Buttons and links previously had none at all, so a keyboard user lost
+     track of where they were halfway through a form. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-neutral-900 ring-offset-2 ring-offset-white rounded-[4px];
+  }
+
+  /* Respect the operating system's reduced-motion setting. */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
   /* HecTerra brand wordmark — tight letter-spacing, uppercase feel */
   .brand-wordmark {
     letter-spacing: 0.14em;
@@ -20,38 +47,63 @@
 }
 
 @layer components {
+  /* Buttons. Prefer <Button> from @/components/ui; these stay for the screens
+     that have not adopted it yet, and are kept pixel-identical to it so the two
+     cannot drift apart. 44px minimum height is the comfortable touch target. */
   .btn-primary {
-    @apply bg-[#18181B] text-white px-5 py-2.5 rounded-xl font-medium hover:bg-[#27272A] active:scale-[0.98] transition-all duration-200 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] bg-[#18181B] text-white px-5 py-2.5 rounded-xl font-medium text-sm
+           hover:bg-[#27272A] active:scale-[0.98] transition-all duration-200 shadow-sm
+           disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100
+           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-neutral-900;
   }
   .btn-secondary {
-    @apply bg-neutral-100 text-neutral-900 border border-neutral-200 px-5 py-2.5 rounded-xl font-medium hover:bg-neutral-200 active:scale-[0.98] transition-all duration-200;
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] bg-neutral-100 text-neutral-900 border border-neutral-200 px-5 py-2.5 rounded-xl font-medium text-sm
+           hover:bg-neutral-200 active:scale-[0.98] transition-all duration-200
+           disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100
+           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-neutral-900;
   }
   .btn-danger {
-    @apply bg-rose-600 text-white px-4 py-2 rounded-xl font-medium hover:bg-rose-700 transition-colors shadow-sm;
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] bg-rose-600 text-white px-4 py-2 rounded-xl font-medium text-sm
+           hover:bg-rose-700 transition-colors shadow-sm
+           disabled:opacity-50 disabled:cursor-not-allowed
+           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-rose-600;
   }
+
   .input {
-    @apply w-full px-3.5 py-2.5 bg-white border border-neutral-300 text-neutral-900 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-neutral-900 focus:border-transparent placeholder-neutral-400 transition-all;
+    @apply w-full px-3.5 py-2.5 min-h-[44px] bg-white border border-neutral-300 text-neutral-900 rounded-xl text-sm
+           focus:outline-none focus:ring-2 focus:ring-neutral-900 focus:border-transparent
+           placeholder-neutral-500 transition-all
+           disabled:bg-neutral-50 disabled:text-neutral-500 disabled:cursor-not-allowed;
   }
+
   .card {
     @apply bg-white rounded-2xl shadow-sm border border-neutral-200/80 p-6;
   }
-  .badge-green {
-    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200;
+
+  /* Status badges. `toneForStatus` in @/components/ui/Badge maps a status
+     string to one of these, so the same status is never green on one page and
+     grey on the next. Text colours are the 700/800 steps so they clear the
+     4.5:1 contrast minimum on their own backgrounds. */
+  .badge-green  { @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200; }
+  .badge-yellow { @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50   text-amber-800   border border-amber-200; }
+  .badge-red    { @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-rose-50    text-rose-700    border border-rose-200; }
+  .badge-blue   { @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-sky-50     text-sky-800     border border-sky-200; }
+  .badge-gray   { @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-neutral-100 text-neutral-700 border border-neutral-200; }
+  .badge-orange { @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-50  text-orange-800  border border-orange-200; }
+
+  /* Skip link — first thing a keyboard or screen-reader user reaches. */
+  .skip-link {
+    @apply sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[2000]
+           focus:px-4 focus:py-2.5 focus:rounded-xl focus:bg-neutral-900 focus:text-white focus:text-sm focus:font-medium;
   }
-  .badge-yellow {
-    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200;
-  }
-  .badge-red {
-    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200;
-  }
-  .badge-blue {
-    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200;
-  }
-  .badge-gray {
-    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-neutral-100 text-neutral-700 border border-neutral-200;
-  }
-  .badge-orange {
-    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-50 text-orange-700 border border-orange-200;
+}
+
+@layer utilities {
+  /* Text at #A3A3A3 (neutral-400) on white measures about 2.6:1, well under the
+     4.5:1 minimum, and is unreadable outdoors — which is where our farmers are.
+     This is the lightest grey that still passes on white. */
+  .text-muted {
+    @apply text-neutral-600;
   }
 }
 
@@ -60,6 +112,13 @@
   height: 100%;
   width: 100%;
   border-radius: 0.75rem;
+}
+
+/* Leaflet's own controls ignore the app focus ring, so give them one. */
+.leaflet-container a:focus-visible,
+.leaflet-container button:focus-visible {
+  outline: 2px solid #18181B;
+  outline-offset: 2px;
 }
 
 /* Smooth page transitions */

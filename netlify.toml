@@ -23,10 +23,61 @@
   to     = "/index.html"
   status = 200
 
-# Security headers
+# ── Security headers ─────────────────────────────────────────────────────────
+# Content-Security-Policy is deliberately shipped in Report-Only mode first, as
+# the security audit recommends (P5). Switching it to enforcing today would break
+# two live things:
+#   • the operator drone console connects to a per-drone companion URL stored in
+#     the database (a Cloudflare tunnel today, something else tomorrow), so
+#     `connect-src` cannot be enumerated ahead of time;
+#   • the admin WebRTC video page needs its signalling host listed.
+# Collect reports for a few days, add what shows up, then rename the header to
+# `Content-Security-Policy`. Everything else below is enforcing now.
 [[headers]]
   for = "/*"
   [headers.values]
-    X-Frame-Options        = "DENY"
-    X-Content-Type-Options = "nosniff"
-    Referrer-Policy        = "strict-origin-when-cross-origin"
+    X-Frame-Options           = "DENY"
+    X-Content-Type-Options    = "nosniff"
+    Referrer-Policy           = "strict-origin-when-cross-origin"
+    Cross-Origin-Opener-Policy = "same-origin"
+    # geolocation stays on: the add-field map pins the farmer's position.
+    Permissions-Policy        = "geolocation=(self), camera=(), microphone=(), payment=(self), interest-cohort=()"
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"
+    Content-Security-Policy-Report-Only = "default-src 'self'; script-src 'self' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://dxuxbmrkoflzbmpegkye.supabase.co https://server.arcgisonline.com https://mt1.google.com https://*.tile.openstreetmap.org; media-src 'self' blob: https://dxuxbmrkoflzbmpegkye.supabase.co; connect-src 'self' https://dxuxbmrkoflzbmpegkye.supabase.co wss://dxuxbmrkoflzbmpegkye.supabase.co https://api.razorpay.com; frame-src https://api.razorpay.com https://checkout.razorpay.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+# ── Caching ──────────────────────────────────────────────────────────────────
+# Built assets carry a content hash in the filename, so they can be cached
+# forever — a repeat visitor downloads none of the JavaScript again. Without
+# this every visit re-fetched the whole bundle.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/media/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+
+# index.html must never be cached, or a deploy does not reach anyone.
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+# Source maps are uploaded for our own debugging, not for visitors.
+[[headers]]
+  for = "/assets/*.map"
+  [headers.values]
+    X-Robots-Tag  = "noindex"
+    Cache-Control = "no-store"
+
+# The drone ground-control page is a live operator tool, linked from inside the
+# app, so it has to stay reachable — but it carries no sign-in of its own. Keep
+# it out of search results and out of caches. This is mitigation, not
+# protection: see M7 in docs/AUDIT_WEB.md for what real protection requires.
+[[headers]]
+  for = "/drone-gcs.html"
+  [headers.values]
+    X-Robots-Tag  = "noindex, nofollow"
+    Cache-Control = "no-store"

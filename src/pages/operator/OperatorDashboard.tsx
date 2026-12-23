@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useSocket } from '@/hooks/useSocket'
 import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet'
 import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
 import { format } from 'date-fns'
 import { Activity, Map as MapIcon, ClipboardList } from 'lucide-react'
 

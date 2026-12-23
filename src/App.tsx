@@ -1,62 +1,101 @@
+import { Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
+import { Button, ErrorState, PageLoader } from '@/components/ui'
+import { lazyPage } from '@/utils/lazyPage'
 
-// Public pages
+// Public pages load up front: they are what a visitor sees first.
 import LandingPage    from '@/pages/public/LandingPage'
 import LoginPage      from '@/pages/public/LoginPage'
 import OperatorLoginPage from '@/pages/public/OperatorLoginPage'
 import AdminLoginPage from '@/pages/public/AdminLoginPage'
 import RegisterPage   from '@/pages/public/RegisterPage'
+import NotFoundPage   from '@/pages/public/NotFoundPage'
+
+// Everything behind a sign-in is fetched when it is first opened. That keeps the
+// sign-in page light: the maps, the video player and the admin console only come
+// down with the pages that use them.
 
 // Farmer pages
-import FarmerLayout   from '@/pages/farmer/FarmerLayout'
-import FarmerDashboard from '@/pages/farmer/FarmerDashboard'
-import FieldsPage     from '@/pages/farmer/FieldsPage'
-import AddFieldPage   from '@/pages/farmer/AddFieldPage'
-import BookServicePage from '@/pages/farmer/BookServicePage'
-import BookingsPage   from '@/pages/farmer/BookingsPage'
-import BookingDetailPage from '@/pages/farmer/BookingDetailPage'
-import ProfilePage    from '@/pages/farmer/ProfilePage'
+const FarmerLayout      = lazyPage(() => import('@/pages/farmer/FarmerLayout'))
+const FarmerDashboard   = lazyPage(() => import('@/pages/farmer/FarmerDashboard'))
+const FieldsPage        = lazyPage(() => import('@/pages/farmer/FieldsPage'))
+const AddFieldPage      = lazyPage(() => import('@/pages/farmer/AddFieldPage'))
+const BookServicePage   = lazyPage(() => import('@/pages/farmer/BookServicePage'))
+const BookingsPage      = lazyPage(() => import('@/pages/farmer/BookingsPage'))
+const BookingDetailPage = lazyPage(() => import('@/pages/farmer/BookingDetailPage'))
+const ProfilePage       = lazyPage(() => import('@/pages/farmer/ProfilePage'))
 
 // Operator pages
-import OperatorLayout    from '@/pages/operator/OperatorLayout'
-import OperatorDashboard from '@/pages/operator/OperatorDashboard'
-import FieldVerifyPage   from '@/pages/operator/FieldVerifyPage'
-import OperatorJobsPage   from '@/pages/operator/OperatorJobsPage'
-import OperatorDronePage  from '@/pages/operator/OperatorDronePage'
+const OperatorLayout    = lazyPage(() => import('@/pages/operator/OperatorLayout'))
+const OperatorDashboard = lazyPage(() => import('@/pages/operator/OperatorDashboard'))
+const FieldVerifyPage   = lazyPage(() => import('@/pages/operator/FieldVerifyPage'))
+const OperatorJobsPage  = lazyPage(() => import('@/pages/operator/OperatorJobsPage'))
+const OperatorDronePage = lazyPage(() => import('@/pages/operator/OperatorDronePage'))
 
 // Admin pages
-import AdminLayout    from '@/pages/admin/AdminLayout'
-import AdminDashboard from '@/pages/admin/AdminDashboard'
-import StationsPage   from '@/pages/admin/StationsPage'
-import DronesPage     from '@/pages/admin/DronesPage'
-import BatteriesPage  from '@/pages/admin/BatteriesPage'
-import UsersPage      from '@/pages/admin/UsersPage'
-import OperatorsPage  from '@/pages/admin/OperatorsPage'
-import SettingsPage        from '@/pages/admin/SettingsPage'
-import AdminBookingsPage   from '@/pages/admin/AdminBookingsPage'
-import FarmersPage         from '@/pages/admin/FarmersPage'
-import FarmerDetailPage    from '@/pages/admin/FarmerDetailPage'
-import MediaManagementPage from '@/pages/admin/MediaManagementPage'
+const AdminLayout            = lazyPage(() => import('@/pages/admin/AdminLayout'))
+const AdminDashboard         = lazyPage(() => import('@/pages/admin/AdminDashboard'))
+const StationsPage           = lazyPage(() => import('@/pages/admin/StationsPage'))
+const DronesPage             = lazyPage(() => import('@/pages/admin/DronesPage'))
+const BatteriesPage          = lazyPage(() => import('@/pages/admin/BatteriesPage'))
+const UsersPage              = lazyPage(() => import('@/pages/admin/UsersPage'))
+const OperatorsPage          = lazyPage(() => import('@/pages/admin/OperatorsPage'))
+const SettingsPage           = lazyPage(() => import('@/pages/admin/SettingsPage'))
+const AdminBookingsPage      = lazyPage(() => import('@/pages/admin/AdminBookingsPage'))
+const FarmersPage            = lazyPage(() => import('@/pages/admin/FarmersPage'))
+const FarmerDetailPage       = lazyPage(() => import('@/pages/admin/FarmerDetailPage'))
+const MediaManagementPage    = lazyPage(() => import('@/pages/admin/MediaManagementPage'))
+const ChemicalsPage          = lazyPage(() => import('@/pages/admin/ChemicalsPage'))
+const StationTanksPage       = lazyPage(() => import('@/pages/admin/StationTanksPage'))
+const DoseVerificationPage   = lazyPage(() => import('@/pages/admin/DoseVerificationPage'))
+const DroneRulesPage         = lazyPage(() => import('@/pages/admin/DroneRulesPage'))
+const StationLivePage        = lazyPage(() => import('@/pages/admin/StationLivePage'))
+const CoveragePage           = lazyPage(() => import('@/pages/admin/CoveragePage'))
+const AdminNotificationsPage = lazyPage(() => import('@/pages/admin/NotificationsPage'))
 
+/** Signed in, but the account itself could not be read. Sending the person to the
+ *  sign-in page here would look as if they had been logged out. */
+function AccountUnavailable() {
+  const { error, refresh, logout } = useAuth()
+  return (
+    <div className="min-h-screen bg-[#F8F9FA] flex flex-col items-center justify-center p-4">
+      <ErrorState
+        title="We could not load your account"
+        message={error ?? undefined}
+        onRetry={refresh}
+        className="py-0"
+      />
+      <Button variant="ghost" size="sm" onClick={logout} className="mt-3">Sign out</Button>
+    </div>
+  )
+}
+
+/**
+ * An Admin is a superset of both other roles: the customer asked for
+ * "all functionalities of both", so /farmer and /operator list 'Admin' too.
+ * The reverse never holds — a Farmer cannot reach /operator or /admin, and an
+ * Operator cannot reach /admin. Every role's own area still lists only itself
+ * plus Admin, so widening one area never widens another.
+ */
 function RoleGuard({ roles, children, loginPath = "/login" }: { roles: string[]; children: React.ReactNode, loginPath?: string }) {
-  const { user, loading } = useAuth()
-  if (loading) return <div className="flex items-center justify-center h-screen"><div className="animate-spin h-8 w-8 border-4 border-brand-500 border-t-transparent rounded-full" /></div>
-  if (!user) return <Navigate to={loginPath} replace />
+  const { user, loading, error } = useAuth()
+  if (loading) return <PageLoader />
+  if (!user) return error ? <AccountUnavailable /> : <Navigate to={loginPath} replace />
   if (!roles.includes(user.role)) {
-    // If logged in but wrong role for this specific area, redirect to the correct dashboard
+    // Logged in but wrong role for this area — send them to their own dashboard
     if (user.role === 'Farmer') return <Navigate to="/farmer" replace />
     if (user.role === 'Operator') return <Navigate to="/operator" replace />
     if (user.role === 'Admin') return <Navigate to="/admin" replace />
     return <Navigate to="/" replace />
   }
-  return <>{children}</>
+  return <Suspense fallback={<PageLoader />}>{children}</Suspense>
 }
 
 function AuthRedirect() {
-  const { user, loading } = useAuth()
-  if (loading) return null
-  if (!user) return <Navigate to="/login" replace />
+  const { user, loading, error } = useAuth()
+  if (loading) return <PageLoader />
+  if (!user) return error ? <AccountUnavailable /> : <Navigate to="/login" replace />
   if (user.role === 'Farmer')   return <Navigate to="/farmer" replace />
   if (user.role === 'Operator') return <Navigate to="/operator" replace />
   if (user.role === 'Admin')    return <Navigate to="/admin" replace />
@@ -79,7 +118,7 @@ export default function App() {
           <Route path="/admin/login"    element={<AdminLoginPage />} />
 
           {/* Farmer */}
-          <Route path="/farmer" element={<RoleGuard roles={['Farmer']} loginPath="/login"><FarmerLayout /></RoleGuard>}>
+          <Route path="/farmer" element={<RoleGuard roles={['Farmer', 'Admin']} loginPath="/login"><FarmerLayout /></RoleGuard>}>
             <Route index                    element={<FarmerDashboard />} />
             <Route path="fields"            element={<FieldsPage />} />
             <Route path="fields/new"        element={<AddFieldPage />} />
@@ -90,7 +129,7 @@ export default function App() {
           </Route>
 
           {/* Operator */}
-          <Route path="/operator" element={<RoleGuard roles={['Operator']} loginPath="/operator/login"><OperatorLayout /></RoleGuard>}>
+          <Route path="/operator" element={<RoleGuard roles={['Operator', 'Admin']} loginPath="/operator/login"><OperatorLayout /></RoleGuard>}>
             <Route index                    element={<OperatorDashboard />} />
             <Route path="fields"            element={<FieldVerifyPage />} />
             <Route path="jobs"              element={<OperatorJobsPage />} />
@@ -102,6 +141,9 @@ export default function App() {
             <Route index                    element={<AdminDashboard />} />
             <Route path="media"             element={<MediaManagementPage />} />
             <Route path="stations"          element={<StationsPage />} />
+            <Route path="stations/:id/live"  element={<StationLivePage />} />
+            <Route path="coverage"          element={<CoveragePage />} />
+            <Route path="notifications"     element={<AdminNotificationsPage />} />
             <Route path="drones"            element={<DronesPage />} />
             <Route path="batteries"         element={<BatteriesPage />} />
             <Route path="operators"         element={<OperatorsPage />} />
@@ -109,10 +151,14 @@ export default function App() {
             <Route path="bookings"          element={<AdminBookingsPage />} />
             <Route path="farmers"           element={<FarmersPage />} />
             <Route path="farmers/:id"       element={<FarmerDetailPage />} />
+            <Route path="chemicals"         element={<ChemicalsPage />} />
+            <Route path="tanks"             element={<StationTanksPage />} />
+            <Route path="verification"      element={<DoseVerificationPage />} />
+            <Route path="drone-rules"       element={<DroneRulesPage />} />
             <Route path="settings"          element={<SettingsPage />} />
           </Route>
 
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>

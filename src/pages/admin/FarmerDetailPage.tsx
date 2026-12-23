@@ -3,12 +3,13 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { adminApi } from '@/api/admin'
 import {
-  Loader2, ArrowLeft, Wallet, CheckCircle2, Clock, Upload,
-  MapPin, Edit2, Check, X, Download
+  Loader2, ArrowLeft, CalendarDays, Wallet, CheckCircle2, Clock, Upload,
+  Map, MapPin, Edit2, Check, X, Download
 } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { format } from 'date-fns'
 import { apiErrorMsg } from '@/api/client'
+import { CardListSkeleton, EmptyState, ErrorState, IconButton, Table } from '@/components/ui'
+import { formatAcres, formatDateIST, formatINR, formatTimeRangeIST } from '@/utils/format'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -44,7 +45,7 @@ const STATUS_COLORS: Record<string, string> = {
   Pending:     'badge-yellow',
   Confirmed:   'badge-blue',
   In_Progress: 'badge-blue',
-  On_Hold:     'bg-orange-100 text-orange-700 text-xs font-medium px-2 py-0.5 rounded-full',
+  On_Hold:     'badge-orange',
   Completed:   'badge-green',
   Cancelled:   'badge-gray',
 }
@@ -58,12 +59,9 @@ function WalletCard({ farmerId, balance }: { farmerId: string; balance: number }
 
   const save = useMutation({
     mutationFn: () => adminApi.updateFarmerWallet(farmerId, parseFloat(val)),
-    onSuccess: () => {
-      toast.success('Wallet updated')
-      qc.invalidateQueries({ queryKey: ['admin-farmer', farmerId] })
-      setEditing(false)
-    },
+    onSuccess: () => { toast.success('Wallet updated'); setEditing(false) },
     onError: (e: unknown) => toast.error(apiErrorMsg(e, 'Failed to update wallet')),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['admin-farmer', farmerId] }),
   })
 
   return (
@@ -79,26 +77,21 @@ function WalletCard({ farmerId, balance }: { farmerId: string; balance: number }
             <input
               type="number"
               step="0.01"
+              aria-label="New wallet balance in rupees"
               value={val}
               onChange={(e) => setVal(e.target.value)}
               className="border border-gray-300 rounded px-2 py-1 text-sm w-32 focus:outline-none focus:ring-2 focus:ring-brand-500"
               autoFocus
             />
-            <button onClick={() => save.mutate()} disabled={save.isPending}
-              className="p-1 text-green-600 hover:bg-green-50 rounded">
-              {save.isPending ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-            </button>
-            <button onClick={() => setEditing(false)} className="p-1 text-gray-400 hover:bg-gray-100 rounded">
-              <X size={14} />
-            </button>
+            <IconButton icon={Check} label="Save the new balance" disabled={save.isPending || val === ''}
+              onClick={() => save.mutate()} />
+            <IconButton icon={X} label="Cancel" onClick={() => setEditing(false)} />
           </div>
         ) : (
           <div className="flex items-center gap-2">
-            <p className="text-xl font-bold text-gray-900">₹{balance.toFixed(2)}</p>
-            <button onClick={() => { setVal(balance.toFixed(2)); setEditing(true) }}
-              className="p-1 text-gray-400 hover:text-brand-600 hover:bg-gray-100 rounded">
-              <Edit2 size={13} />
-            </button>
+            <p className="text-xl font-bold text-gray-900">{formatINR(balance)}</p>
+            <IconButton icon={Edit2} label="Change the wallet balance"
+              onClick={() => { setVal(balance.toFixed(2)); setEditing(true) }} />
           </div>
         )}
       </div>
@@ -106,12 +99,14 @@ function WalletCard({ farmerId, balance }: { farmerId: string; balance: number }
   )
 }
 
-function BookingsTab({ farmerId, bookings }: { farmerId: string; bookings: FarmerBooking[] }) {
+function BookingsTab({ farmerId, bookings, stations }: {
+  farmerId: string; bookings: FarmerBooking[]; stations: Station[]
+}) {
   const qc = useQueryClient()
   const [filter, setFilter] = useState('')
 
   const hold = useMutation({
-    mutationFn: (id: number) => adminApi.holdBooking(id),
+    mutationFn: (b: FarmerBooking) => adminApi.holdBooking(b, ''),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-farmer', farmerId] }); toast.success('Booking placed On Hold') },
     onError: (e: unknown) => toast.error(apiErrorMsg(e, 'Failed')),
   })
@@ -132,56 +127,61 @@ function BookingsTab({ farmerId, bookings }: { farmerId: string; bookings: Farme
             className={`px-3 py-1 rounded-lg text-xs font-medium ${
               filter === s ? 'bg-gray-900 text-white' : 'bg-white border border-gray-200 text-gray-600 hover:border-gray-400'
             }`}>
-            {s || 'All'}
+            {s.replace('_', ' ') || 'All'}
           </button>
         ))}
       </div>
 
       {visible.length === 0 ? (
-        <div className="card text-center py-10 text-gray-400">No bookings</div>
+        <EmptyState icon={CalendarDays} title={filter ? `No ${filter.replace('_', ' ').toLowerCase()} bookings` : 'No bookings yet'} />
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm bg-white rounded-xl border border-gray-100 overflow-hidden">
-            <thead className="bg-gray-50 text-gray-500">
+        <Table>
+          <Table.Root>
+            <Table.Head>
               <tr>
-                {['Booking', 'Station', 'Scheduled', 'Status', 'Cost', 'Fields', 'Actions'].map((h) => (
-                  <th key={h} className="px-4 py-3 text-left font-medium text-xs uppercase">{h}</th>
-                ))}
+                <Table.HeaderCell sticky>Booking</Table.HeaderCell>
+                <Table.HeaderCell>Status</Table.HeaderCell>
+                <Table.HeaderCell>Scheduled</Table.HeaderCell>
+                <Table.HeaderCell>Station</Table.HeaderCell>
+                <Table.HeaderCell>Fields</Table.HeaderCell>
+                <Table.HeaderCell>Cost</Table.HeaderCell>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-50">
+            </Table.Head>
+            <Table.Body>
               {visible.map((b) => (
-                <tr key={b.booking_id} className="hover:bg-gray-50">
-                  <td className="px-4 py-3 font-mono text-gray-400">#{b.booking_id}</td>
-                  <td className="px-4 py-3 text-gray-600">{b.station_id ? `Station #${b.station_id}` : '—'}</td>
-                  <td className="px-4 py-3 text-gray-500 whitespace-nowrap">
-                    {format(new Date(b.scheduled_start), 'MMM d, HH:mm')}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={STATUS_COLORS[b.service_status] ?? 'badge-gray'}>{b.service_status}</span>
-                  </td>
-                  <td className="px-4 py-3 font-medium">₹{b.total_cost.toFixed(2)}</td>
-                  <td className="px-4 py-3 text-gray-500">{b.fields_count}</td>
-                  <td className="px-4 py-3">
+                <Table.Row key={b.booking_id}>
+                  <Table.Cell sticky className="whitespace-nowrap">
+                    <span className="font-mono text-gray-600 mr-2">#{b.booking_id}</span>
                     {b.service_status === 'On_Hold' ? (
                       <button onClick={() => release.mutate(b.booking_id)}
                         disabled={release.isPending}
-                        className="text-xs px-2 py-1 bg-green-50 text-green-700 hover:bg-green-100 rounded font-medium">
+                        className="text-xs min-h-[36px] px-3 bg-green-50 text-green-700 hover:bg-green-100 rounded-lg font-medium">
                         Release
                       </button>
-                    ) : !['Completed', 'Cancelled'].includes(b.service_status) ? (
-                      <button onClick={() => hold.mutate(b.booking_id)}
+                    ) : !['Completed', 'Cancelled'].includes(b.service_status) && (
+                      <button onClick={() => hold.mutate(b)}
                         disabled={hold.isPending}
-                        className="text-xs px-2 py-1 bg-orange-50 text-orange-700 hover:bg-orange-100 rounded font-medium">
+                        className="text-xs min-h-[36px] px-3 bg-orange-50 text-orange-700 hover:bg-orange-100 rounded-lg font-medium">
                         Hold
                       </button>
-                    ) : null}
-                  </td>
-                </tr>
+                    )}
+                  </Table.Cell>
+                  <Table.Cell>
+                    <span className={`${STATUS_COLORS[b.service_status] ?? 'badge-gray'} whitespace-nowrap`}>
+                      {b.service_status.replace('_', ' ')}
+                    </span>
+                  </Table.Cell>
+                  <Table.Cell className="whitespace-nowrap">{formatTimeRangeIST(b.scheduled_start, b.scheduled_end)}</Table.Cell>
+                  <Table.Cell className="whitespace-nowrap">
+                    {stations.find((s) => s.station_id === b.station_id)?.station_serial_no ?? '—'}
+                  </Table.Cell>
+                  <Table.Cell>{b.fields_count}</Table.Cell>
+                  <Table.Cell className="font-medium whitespace-nowrap">{formatINR(b.total_cost)}</Table.Cell>
+                </Table.Row>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </Table.Body>
+          </Table.Root>
+        </Table>
       )}
     </div>
   )
@@ -198,7 +198,7 @@ function FileLink({ label, path }: { label: string, path: string | null }) {
       a.download = path.split('/').pop() || 'file'
       a.click()
     } catch (e) {
-      toast.error('Failed to get download link')
+      toast.error(apiErrorMsg(e, 'Could not get the download link'))
     }
   }
 
@@ -264,8 +264,8 @@ function FieldCard({ field, farmerId, stations }: { field: AdminField; farmerId:
             )}
           </div>
           <p className="text-sm text-gray-500 mt-0.5">
-            {field.crop_type ?? 'Unknown crop'} · {field.area_acres.toFixed(2)} acres ·
-            Created {format(new Date(field.created_at), 'MMM d, yyyy')}
+            {field.crop_type ?? 'Unknown crop'} · {formatAcres(field.area_acres)} ·
+            Created {formatDateIST(field.created_at)}
           </p>
         </div>
       </div>
@@ -356,7 +356,7 @@ export default function FarmerDetailPage() {
   const navigate = useNavigate()
   const [tab, setTab] = useState<'bookings' | 'fields'>('bookings')
 
-  const { data: farmer, isLoading } = useQuery<FarmerDetail>({
+  const { data: farmer, isLoading, error, refetch } = useQuery<FarmerDetail>({
     queryKey: ['admin-farmer', id],
     queryFn: () => adminApi.getFarmerDetail(id!),
     enabled: !!id,
@@ -367,24 +367,19 @@ export default function FarmerDetailPage() {
     queryFn: adminApi.listStations,
   })
 
-  if (isLoading) return (
-    <div className="flex justify-center py-20"><Loader2 size={24} className="animate-spin text-brand-500" /></div>
-  )
+  if (isLoading) return <CardListSkeleton />
   if (!farmer) return (
-    <div className="card text-center py-16 text-gray-400">Farmer not found</div>
+    <ErrorState title="We could not open this farmer" error={error} onRetry={() => refetch()} />
   )
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center gap-3">
-        <button onClick={() => navigate('/admin/farmers')}
-          className="p-1 text-gray-400 hover:text-gray-700 rounded">
-          <ArrowLeft size={20} />
-        </button>
-        <div>
+        <IconButton icon={ArrowLeft} label="Back to all farmers" onClick={() => navigate('/admin/farmers')} />
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold text-gray-900">{farmer.full_name}</h1>
-          <p className="text-gray-500 text-sm">@{farmer.username} · #{farmer.farmer_id}</p>
+          <p className="text-gray-500 text-sm break-words">@{farmer.username} · #{farmer.farmer_id}</p>
         </div>
         <span className={`ml-auto ${farmer.is_active ? 'badge-green' : 'badge-gray'}`}>
           {farmer.is_active ? 'Active' : 'Inactive'}
@@ -398,7 +393,7 @@ export default function FarmerDetailPage() {
           <p className="text-sm"><span className="text-gray-500">Mobile:</span> {farmer.mobile_number}</p>
           {farmer.email && <p className="text-sm"><span className="text-gray-500">Email:</span> {farmer.email}</p>}
           {farmer.address && <p className="text-sm"><span className="text-gray-500">Address:</span> {farmer.address}</p>}
-          <p className="text-sm"><span className="text-gray-500">Joined:</span> {format(new Date(farmer.created_at), 'MMM d, yyyy')}</p>
+          <p className="text-sm"><span className="text-gray-500">Joined:</span> {formatDateIST(farmer.created_at)}</p>
         </div>
         <WalletCard farmerId={farmer.farmer_id} balance={farmer.wallet_balance} />
       </div>
@@ -416,11 +411,11 @@ export default function FarmerDetailPage() {
       </div>
 
       {tab === 'bookings' ? (
-        <BookingsTab farmerId={farmer.farmer_id} bookings={farmer.bookings} />
+        <BookingsTab farmerId={farmer.farmer_id} bookings={farmer.bookings} stations={stations} />
       ) : (
         <div className="space-y-3">
           {farmer.fields.length === 0
-            ? <div className="card text-center py-10 text-gray-400">No fields</div>
+            ? <EmptyState icon={Map} title="No fields yet" description="This farmer has not added a field." />
             : farmer.fields.map((f) => (
                 <FieldCard key={f.field_id} field={f} farmerId={farmer.farmer_id} stations={stations} />
               ))

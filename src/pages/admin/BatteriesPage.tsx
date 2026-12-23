@@ -1,21 +1,41 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { adminApi } from '@/api/admin'
+import { apiErrorMsg } from '@/api/client'
 import { useForm } from 'react-hook-form'
-import { Plus, Trash2, Edit2, Loader2, X, Zap, MapPin, RefreshCw, Activity } from 'lucide-react'
+import { Battery as BatteryIcon, Plus, Trash2, Edit2, Loader2, X, Zap, MapPin, RefreshCw, Activity } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { EmptyState, ErrorState, IconButton, Table, TableSkeleton } from '@/components/ui'
+import { formatDateIST, formatDateTimeIST } from '@/utils/format'
 
 interface Battery {
   battery_id: number; battery_serial_no: string; status: string
   station_id: number | null; min_voltage: number; total_life_cycles: number; active_date: string
+  base_stations: { station_serial_no: string } | null
 }
 
 interface BatteryDetail {
   battery_id: number; battery_serial_no: string; active_date: string
   station_id: number | null; station_serial_no: string | null
-  min_voltage: number; total_life_cycles: number; used_cycles: number; status: string
-  last_seen: string | null; voltage_total: number | null; current_amps: number | null
-  remaining_pct: number | null; cell_voltages: number[] | null; on_drone_now: boolean
+  min_voltage: number; total_life_cycles: number; status: string
+  // Only once the battery has reported from a drone.
+  used_cycles?: number | null; last_seen?: string | null; voltage_total?: number | null
+  current_amps?: number | null; remaining_pct?: number | null; cell_voltages?: number[] | null
+  on_drone_now?: boolean
+}
+
+const NEW_BATTERY = {
+  battery_serial_no: '', active_date: '', min_voltage: '', total_life_cycles: '', station_id: '',
+}
+
+function StatusBadge({ status }: { status: string }) {
+  return (
+    <span className={
+      status === 'Active' ? 'badge-green'
+      : status === 'Charging' ? 'badge-blue'
+      : status === 'In_Use' ? 'badge-yellow' : 'badge-gray'
+    }>{status.replace('_', ' ')}</span>
+  )
 }
 
 // ── Cell voltage bars ──────────────────────────────────────────────────────────
@@ -48,19 +68,16 @@ function CellBars({ cells, minV }: { cells: number[]; minV: number }) {
 
 // ── Battery Detail Modal ───────────────────────────────────────────────────────
 function BatteryDetailModal({ battery, onClose }: { battery: Battery; onClose: () => void }) {
-  const { data: detail, isLoading } = useQuery<BatteryDetail>({
+  const { data: detail, isLoading, error, refetch } = useQuery<BatteryDetail>({
     queryKey: ['battery-detail', battery.battery_id],
     queryFn: () => adminApi.getBatteryDetail(battery.battery_id),
     refetchInterval: 15_000,   // refresh every 15s to track live voltage
   })
 
-  const usedPct = detail
+  const usedPct = detail?.used_cycles != null
     ? Math.min(100, Math.round((detail.used_cycles / detail.total_life_cycles) * 100))
-    : 0
-  const healthColor =
-    usedPct < 60 ? 'text-green-600' : usedPct < 85 ? 'text-amber-500' : 'text-red-500'
-  const healthBarColor =
-    usedPct < 60 ? '#22c55e' : usedPct < 85 ? '#f59e0b' : '#ef4444'
+    : null
+  const healthColor = (usedPct ?? 0) < 60 ? '#16a34a' : (usedPct ?? 0) < 85 ? '#d97706' : '#dc2626'
 
   const batPct = detail?.remaining_pct ?? null
   const batColor =
@@ -82,9 +99,7 @@ function BatteryDetailModal({ battery, onClose }: { battery: Battery; onClose: (
               <p className="text-xs text-gray-400">Battery #{battery.battery_id}</p>
             </div>
           </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1">
-            <X size={20} />
-          </button>
+          <IconButton icon={X} label="Close" onClick={onClose} />
         </div>
 
         {isLoading ? (
@@ -99,11 +114,7 @@ function BatteryDetailModal({ battery, onClose }: { battery: Battery; onClose: (
               <div className="bg-gray-50 rounded-xl p-4">
                 <p className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-2">Status</p>
                 <div className="flex items-center gap-2">
-                  <span className={
-                    detail.status === 'Active' ? 'badge-green'
-                    : detail.status === 'Charging' ? 'badge-blue'
-                    : detail.status === 'In_Use' ? 'badge-yellow' : 'badge-gray'
-                  }>{detail.status}</span>
+                  <StatusBadge status={detail.status} />
                   {detail.on_drone_now && (
                     <span className="inline-flex items-center gap-1 text-xs font-medium
                                      text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
@@ -124,7 +135,7 @@ function BatteryDetailModal({ battery, onClose }: { battery: Battery; onClose: (
                 </div>
                 {detail.last_seen && (
                   <p className="text-xs text-gray-400 mt-1">
-                    Last seen: {new Date(detail.last_seen).toLocaleString()}
+                    Last seen: {formatDateTimeIST(detail.last_seen)}
                   </p>
                 )}
               </div>
@@ -137,19 +148,23 @@ function BatteryDetailModal({ battery, onClose }: { battery: Battery; onClose: (
                   <RefreshCw size={15} className="text-gray-400" />
                   <p className="text-sm font-semibold text-gray-700">Lifecycle Usage</p>
                 </div>
-                <span className={`text-sm font-bold ${healthColor}`}>
-                  {detail.used_cycles} / {detail.total_life_cycles} cycles
+                <span className="text-sm font-bold" style={{ color: healthColor }}>
+                  {detail.used_cycles ?? '—'} / {detail.total_life_cycles} cycles
                 </span>
               </div>
               <div className="h-3 bg-gray-200 rounded-full overflow-hidden">
                 <div
-                  style={{ width: `${usedPct}%`, background: healthBarColor,
+                  style={{ width: `${usedPct ?? 0}%`, background: healthColor,
                            height: '100%', borderRadius: 9999, transition: 'width .5s' }}
                 />
               </div>
-              <div className="flex justify-between text-xs text-gray-400 mt-1.5">
-                <span>{usedPct}% of rated life used</span>
-                <span>{detail.total_life_cycles - detail.used_cycles} cycles remaining</span>
+              <div className="flex justify-between text-xs text-gray-500 mt-1.5">
+                {detail.used_cycles == null ? <span>No use recorded yet</span> : (
+                  <>
+                    <span>{usedPct}% of rated life used</span>
+                    <span>{Math.max(0, detail.total_life_cycles - detail.used_cycles)} cycles remaining</span>
+                  </>
+                )}
               </div>
             </div>
 
@@ -218,8 +233,8 @@ function BatteryDetailModal({ battery, onClose }: { battery: Battery; onClose: (
               {[
                 ['Min Voltage',    `${detail.min_voltage} V`],
                 ['Total Cycles',   String(detail.total_life_cycles)],
-                ['Active Since',   new Date(detail.active_date).toLocaleDateString()],
-                ['Station ID',     detail.station_id ? `#${detail.station_id}` : '—'],
+                ['Active Since',   formatDateIST(detail.active_date)],
+                ['Station',        detail.station_serial_no ?? '—'],
               ].map(([k, v]) => (
                 <div key={k} className="flex justify-between">
                   <span className="text-gray-400">{k}</span>
@@ -230,7 +245,7 @@ function BatteryDetailModal({ battery, onClose }: { battery: Battery; onClose: (
 
           </div>
         ) : (
-          <div className="p-8 text-center text-gray-400">Failed to load battery details.</div>
+          <ErrorState compact title="We could not load this battery" error={error} onRetry={() => refetch()} />
         )}
       </div>
     </div>
@@ -244,29 +259,49 @@ export default function BatteriesPage() {
   const [showForm, setShowForm]       = useState(false)
   const [editing, setEditing]         = useState<Battery | null>(null)
   const [detailBat, setDetailBat]     = useState<Battery | null>(null)
-  const { data: batteries = [], isLoading } = useQuery({ queryKey: ['admin-batteries'], queryFn: adminApi.listBatteries })
-  const { data: stations = [] }             = useQuery({ queryKey: ['admin-stations'],  queryFn: adminApi.listStations })
-  const { register, handleSubmit, reset }   = useForm()
+  const { data: batteries, isLoading, error, refetch } = useQuery<Battery[]>({
+    queryKey: ['admin-batteries'], queryFn: adminApi.listBatteries,
+  })
+  const { data: stations = [] } = useQuery({ queryKey: ['admin-stations'], queryFn: adminApi.listStations })
+  const { register, handleSubmit, reset } = useForm()
+
+  const openAdd = () => { setEditing(null); reset(NEW_BATTERY); setShowForm(true) }
+  const openEdit = (b: Battery) => {
+    setEditing(b); reset({ station_id: b.station_id ?? '', status: b.status }); setShowForm(true)
+  }
 
   const save = useMutation({
-    mutationFn: (d: unknown) => editing ? adminApi.updateBattery(editing.battery_id, d) : adminApi.createBattery(d),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-batteries'] }); toast.success('Saved'); reset(); setShowForm(false); setEditing(null) },
-    onError: () => toast.error('Failed'),
+    mutationFn: (d: Record<string, unknown>) => {
+      const values = { ...d, station_id: d.station_id ? Number(d.station_id) : null }
+      return editing ? adminApi.updateBattery(editing.battery_id, values) : adminApi.createBattery(values)
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-batteries'] }); toast.success('Saved'); setShowForm(false); setEditing(null) },
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not save the battery')),
   })
   const del = useMutation({
     mutationFn: (id: number) => adminApi.deleteBattery(id),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-batteries'] }); toast.success('Deleted') },
-    onError: () => toast.error('Delete failed'),
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not delete the battery')),
   })
 
-  if (isLoading) return <div className="flex justify-center py-20"><Loader2 size={24} className="animate-spin text-brand-500" /></div>
+  const actions = (b: Battery) => (
+    <div className="flex items-center gap-1">
+      <button onClick={() => setDetailBat(b)}
+        className="text-xs font-medium min-h-[36px] px-3 rounded-lg bg-yellow-50 text-yellow-700
+                   hover:bg-yellow-100 flex items-center gap-1">
+        <Zap size={12} aria-hidden /> Detail
+      </button>
+      <IconButton icon={Edit2} label={`Edit ${b.battery_serial_no}`} onClick={() => openEdit(b)} />
+      <IconButton icon={Trash2} danger label={`Delete ${b.battery_serial_no}`} disabled={del.isPending}
+        onClick={() => { if (confirm(`Delete battery ${b.battery_serial_no}?`)) del.mutate(b.battery_id) }} />
+    </div>
+  )
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900">Batteries ({batteries.length})</h1>
-        <button onClick={() => { setShowForm(true); setEditing(null); reset() }}
-          className="btn-primary flex items-center gap-2"><Plus size={16} /> Add Battery</button>
+        <h1 className="text-2xl font-bold text-gray-900">Batteries{batteries && ` (${batteries.length})`}</h1>
+        <button onClick={openAdd} className="btn-primary"><Plus size={16} /> Add Battery</button>
       </div>
 
       {/* Add / Edit form modal */}
@@ -275,7 +310,7 @@ export default function BatteriesPage() {
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6">
             <div className="flex items-center justify-between mb-6">
               <h2 className="font-bold text-lg">{editing ? 'Edit Battery' : 'Add Battery'}</h2>
-              <button onClick={() => { setShowForm(false); setEditing(null) }}><X size={20} /></button>
+              <IconButton icon={X} label="Close" onClick={() => { setShowForm(false); setEditing(null) }} />
             </div>
             <form onSubmit={handleSubmit((d) => save.mutate(d))} className="space-y-4">
               {!editing && (
@@ -328,56 +363,56 @@ export default function BatteriesPage() {
         </div>
       )}
 
-      {/* Batteries table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm bg-white rounded-xl border border-gray-100 overflow-hidden">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr>
-              {['ID', 'Serial No', 'Station', 'Min Voltage', 'Life Cycles', 'Status', ''].map((h) => (
-                <th key={h} className="px-4 py-3 text-left font-medium text-xs uppercase">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-50">
-            {batteries.map((b: Battery) => (
-              <tr key={b.battery_id} className="hover:bg-gray-50">
-                <td className="px-4 py-3 font-mono text-gray-500">#{b.battery_id}</td>
-                <td className="px-4 py-3">
-                  <button
-                    onClick={() => setDetailBat(b)}
-                    className="font-medium text-blue-600 hover:text-blue-800 hover:underline"
-                  >
-                    {b.battery_serial_no}
-                  </button>
-                </td>
-                <td className="px-4 py-3 text-gray-500">{b.station_id ? `#${b.station_id}` : '—'}</td>
-                <td className="px-4 py-3">{b.min_voltage}V</td>
-                <td className="px-4 py-3">{b.total_life_cycles}</td>
-                <td className="px-4 py-3">
-                  <span className={
-                    b.status === 'Active' ? 'badge-green'
-                    : b.status === 'Charging' ? 'badge-blue'
-                    : b.status === 'In_Use' ? 'badge-yellow' : 'badge-gray'
-                  }>{b.status}</span>
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex gap-2">
-                    <button onClick={() => setDetailBat(b)}
-                      className="text-xs font-medium px-2 py-1 rounded bg-yellow-50 text-yellow-700
-                                 hover:bg-yellow-100 flex items-center gap-1">
-                      <Zap size={11} /> Detail
-                    </button>
-                    <button onClick={() => { setEditing(b); setShowForm(true) }}
-                      className="text-gray-400 hover:text-blue-600 p-1"><Edit2 size={14} /></button>
-                    <button onClick={() => { if (confirm('Delete?')) del.mutate(b.battery_id) }}
-                      className="text-gray-400 hover:text-red-600 p-1"><Trash2 size={14} /></button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {isLoading ? <TableSkeleton cols={6} /> : !batteries ? (
+        <ErrorState title="We could not load the batteries" error={error} onRetry={() => refetch()} />
+      ) : batteries.length === 0 ? (
+        <EmptyState icon={BatteryIcon} title="No batteries yet"
+          description="Add each battery pack once, so its station and rated life are on record." />
+      ) : (
+        <>
+          <Table.CardList items={batteries} getKey={(b) => b.battery_id} render={(b) => (
+            <>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-medium text-gray-900 truncate">{b.battery_serial_no}</p>
+                  <p className="text-xs text-gray-500">
+                    {b.base_stations?.station_serial_no ?? 'No station'} · {b.min_voltage} V minimum · {b.total_life_cycles} cycles
+                  </p>
+                </div>
+                <StatusBadge status={b.status} />
+              </div>
+              {actions(b)}
+            </>
+          )} />
+
+          <Table className="hidden sm:block">
+            <Table.Root>
+              <Table.Head>
+                <tr>
+                  <Table.HeaderCell sticky>Serial No</Table.HeaderCell>
+                  <Table.HeaderCell>Station</Table.HeaderCell>
+                  <Table.HeaderCell>Min Voltage</Table.HeaderCell>
+                  <Table.HeaderCell>Life Cycles</Table.HeaderCell>
+                  <Table.HeaderCell>Status</Table.HeaderCell>
+                  <Table.HeaderCell><span className="sr-only">Actions</span></Table.HeaderCell>
+                </tr>
+              </Table.Head>
+              <Table.Body>
+                {batteries.map((b) => (
+                  <Table.Row key={b.battery_id}>
+                    <Table.Cell sticky className="font-medium">{b.battery_serial_no}</Table.Cell>
+                    <Table.Cell>{b.base_stations?.station_serial_no ?? '—'}</Table.Cell>
+                    <Table.Cell>{b.min_voltage} V</Table.Cell>
+                    <Table.Cell>{b.total_life_cycles}</Table.Cell>
+                    <Table.Cell><StatusBadge status={b.status} /></Table.Cell>
+                    <Table.Cell>{actions(b)}</Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Root>
+          </Table>
+        </>
+      )}
 
       {/* Battery detail modal */}
       {detailBat && (

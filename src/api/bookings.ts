@@ -24,6 +24,44 @@ export interface SlotResponse {
   total_cost:      number
   drone_id:        number
   station_id:      number
+  /** Which base station the job was priced against. Present since coverage. */
+  coverage?:       { covered: true; station_id: number; station_serial_no: string | null }
+  /** Slot "HH:MM" -> the drone that is free for it. A station with several
+   *  drones offers a slot when any one of them is free, so the drone depends
+   *  on which slot the farmer picks. */
+  slot_drones?:      Record<string, number>
+  drones_at_station?: number
+}
+
+/** `/api/booking-slots` answers 409 when the fields cannot be scheduled at all,
+ *  with the facts needed to explain why. Thrown as this, rather than a bare
+ *  Error, so the wizard can show the right panel instead of a red toast. */
+export class SlotUnavailableError extends Error {
+  readonly reason: 'uncovered' | 'mixed_stations' | 'other'
+  readonly coverage_status?: string
+  readonly nearest_station?: { station_id: number; station_serial_no: string } | null
+  readonly distance_m?: number | null
+  readonly km_outside?: number | null
+  readonly groups?: Array<{
+    station_id: number
+    station_serial_no: string | null
+    field_ids: number[]
+    field_names: Array<string | null>
+    total_acres: number
+  }>
+
+  constructor(detail: string, payload: Record<string, unknown>) {
+    super(detail)
+    this.name = 'SlotUnavailableError'
+    this.reason = payload.reason === 'mixed_stations'
+      ? 'mixed_stations'
+      : payload.coverage_status !== undefined ? 'uncovered' : 'other'
+    this.coverage_status = payload.coverage_status as string | undefined
+    this.nearest_station = payload.nearest_station as SlotUnavailableError['nearest_station']
+    this.distance_m = payload.distance_m as number | null | undefined
+    this.km_outside = payload.km_outside as number | null | undefined
+    this.groups = payload.groups as SlotUnavailableError['groups']
+  }
 }
 
 export interface CartridgeConfig {
@@ -101,8 +139,14 @@ export const bookingsApi = {
       `/api/booking-slots?field_ids=${params.field_ids.join(',')}&date=${params.date}`,
     )
     if (!res.ok) {
-      const json = await res.json().catch(() => ({}))
-      throw new Error(json.detail || 'Failed to fetch slots')
+      const json = await res.json().catch(() => ({} as Record<string, unknown>))
+      if (res.status === 409) {
+        throw new SlotUnavailableError(
+          String(json.detail || 'These fields cannot be scheduled.'),
+          json as Record<string, unknown>,
+        )
+      }
+      throw new Error(String(json.detail || 'Failed to fetch slots'))
     }
     return res.json()
   },

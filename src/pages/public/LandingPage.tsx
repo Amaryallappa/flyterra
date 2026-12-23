@@ -124,9 +124,12 @@ export default function LandingPage() {
   }, [])
 
   return (
-    <div className="min-h-screen bg-white text-neutral-900 font-sans selection:bg-neutral-900 selection:text-white">
+    <div className="min-h-screen bg-white text-neutral-900 font-sans selection:bg-neutral-900 selection:text-white overflow-x-hidden">
+      {/* First stop for a keyboard or screen-reader user: skip the navigation. */}
+      <a href="#main-content" className="skip-link">Skip to main content</a>
+
       {/* ── Sticky Slim Glassmorphic Navbar (Smooth Seamless Crossfade) ────── */}
-      <nav className="fixed top-0 left-0 right-0 z-50">
+      <nav className="fixed top-0 left-0 right-0 z-50" aria-label="Main">
         {/* Background Layer 1: Clean White Frosted Glass (no border, soft shadow, smooth opacity fade) */}
         <div
           className={`absolute inset-0 bg-white/95 backdrop-blur-xl shadow-sm transition-opacity duration-500 ease-out pointer-events-none ${
@@ -143,12 +146,12 @@ export default function LandingPage() {
 
         {/* Content Bar: Smooth padding and color transitions */}
         <div
-          className={`relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between transition-all duration-500 ease-out ${
+          className={`relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 min-w-0 transition-all duration-500 ease-out ${
             scrolled ? 'py-2.5 text-neutral-900' : 'py-3.5 text-white'
           }`}
         >
           {/* Brand Logo */}
-          <Link to="/" className="flex items-center gap-3 group">
+          <Link to="/" className="flex items-center gap-3 group shrink-0 rounded-xl" aria-label="HecTerra home">
             <img
               src={scrolled ? "/hecterra logo.svg" : "/hecterra-logo-white.svg"}
               alt="HecTerra Logo"
@@ -165,7 +168,7 @@ export default function LandingPage() {
 
           {/* Desktop Nav Links */}
           <div
-            className={`hidden md:flex items-center gap-8 text-sm font-normal transition-colors duration-500 ease-out ${
+            className={`hidden lg:flex items-center gap-7 text-sm font-normal transition-colors duration-500 ease-out ${
               scrolled ? 'text-neutral-600' : 'text-white/80'
             }`}
           >
@@ -204,7 +207,7 @@ export default function LandingPage() {
           </div>
 
           {/* Action Icons + Pill CTA */}
-          <div className="hidden md:flex items-center gap-4">
+          <div className="hidden lg:flex items-center gap-4 shrink-0">
             {/* WhatsApp Contact with Number */}
             <a
               href="https://wa.me/917683999988"
@@ -251,7 +254,7 @@ export default function LandingPage() {
           </div>
 
           {/* Mobile Actions */}
-          <div className="flex items-center gap-2.5 md:hidden">
+          <div className="flex items-center gap-2.5 lg:hidden">
             <a
               href="https://wa.me/917683999988"
               target="_blank"
@@ -277,6 +280,8 @@ export default function LandingPage() {
             </Link>
             <button
               onClick={() => setMobileMenuOpen((o) => !o)}
+              aria-expanded={mobileMenuOpen}
+              aria-controls="mobile-menu"
               className={`p-1.5 focus:outline-none transition-colors duration-500 ease-out ${
                 scrolled ? 'text-neutral-900' : 'text-white/80'
               }`}
@@ -289,7 +294,7 @@ export default function LandingPage() {
 
         {/* Mobile Dropdown Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden bg-white/98 backdrop-blur-2xl border-b border-neutral-200 px-6 py-5 space-y-4 text-neutral-900 shadow-xl">
+          <div id="mobile-menu" className="lg:hidden bg-white/98 backdrop-blur-2xl border-b border-neutral-200 px-6 py-5 space-y-4 text-neutral-900 shadow-xl">
             <div className="flex flex-col space-y-2.5 text-sm font-normal text-neutral-700">
               <a
                 href="#features"
@@ -344,7 +349,7 @@ export default function LandingPage() {
       </div>
 
       {/* ── Content scrolls above sticky hero ─────────────────────────────── */}
-      <div ref={contentRef} className="relative z-10 bg-white">
+      <div ref={contentRef} id="main-content" className="relative z-10 bg-white">
         {/* ── Key Metrics Showcase Bar (Clean White / Charcoal Style) ────────── */}
         <section className="bg-white border-y border-neutral-200/80 py-10 relative">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -362,7 +367,7 @@ export default function LandingPage() {
                 <span className="text-xs font-semibold uppercase tracking-wider text-neutral-700 mt-1.5">
                   {stat.label}
                 </span>
-                <span className="text-xs text-neutral-400 mt-0.5">
+                <span className="text-xs text-neutral-600 mt-0.5">
                   {stat.sub}
                 </span>
               </div>
@@ -726,40 +731,55 @@ export default function LandingPage() {
                   Subscribe
                 </h4>
                 <p className="text-[11px] text-neutral-400 leading-relaxed mb-3">
-                  Get the latest news from HecTerra
+                  Get spray season updates from HecTerra
                 </p>
+                {/* This form used to say "Subscribed! You will receive field
+                    updates." while doing nothing at all with the address — no
+                    request, no storage. Rather than keep telling people
+                    something untrue, it now sends the request to the WhatsApp
+                    number the business already answers, which needs no backend
+                    and actually arrives. */}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault()
-                    if (subscribeEmail.trim()) {
-                      setSubscribed(true)
-                    }
+                    const email = subscribeEmail.trim()
+                    if (!email) return
+                    const text = encodeURIComponent(
+                      `Hello HecTerra, please add me to your updates. My email is ${email}.`,
+                    )
+                    window.open(`https://wa.me/917683999988?text=${text}`, '_blank', 'noopener,noreferrer')
+                    setSubscribed(true)
                   }}
                   className="space-y-2"
                 >
+                  <label htmlFor="footer-subscribe-email" className="sr-only">
+                    Your email address, to be sent to HecTerra on WhatsApp
+                  </label>
                   <div className="relative">
                     <input
+                      id="footer-subscribe-email"
                       type="email"
                       required
                       placeholder="Your email address"
+                      autoComplete="email"
                       value={subscribeEmail}
                       onChange={(e) => {
                         setSubscribeEmail(e.target.value)
                         setSubscribed(false)
                       }}
-                      className="w-full bg-[#27272A] border border-neutral-700/80 rounded-md pl-3 pr-9 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-neutral-400 transition-colors"
+                      className="w-full bg-[#27272A] border border-neutral-700/80 rounded-md pl-3 pr-9 py-2 text-xs text-white placeholder-neutral-400 focus:outline-none focus:border-neutral-400 transition-colors"
                     />
                     <button
                       type="submit"
-                      className="absolute right-1 top-1/2 -translate-y-1/2 p-1.5 rounded text-neutral-400 hover:text-white hover:bg-neutral-700 transition-colors"
-                      aria-label="Subscribe"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 p-1.5 rounded text-neutral-300 hover:text-white hover:bg-neutral-700 transition-colors"
+                      aria-label="Send my email address to HecTerra on WhatsApp"
                     >
-                      <Mail size={14} />
+                      <Mail size={14} aria-hidden />
                     </button>
                   </div>
                   {subscribed && (
-                    <div className="text-[11px] text-emerald-400 font-medium">
-                      ✓ Subscribed! You will receive field updates.
+                    <div role="status" className="text-[11px] text-emerald-400 font-medium">
+                      WhatsApp opened — send the message and we will add you.
                     </div>
                   )}
                 </form>

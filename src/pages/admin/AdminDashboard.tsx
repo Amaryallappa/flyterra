@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { adminApi } from '@/api/admin'
-import { Radio, Cpu, Battery, Users, TrendingUp, Activity, Loader2 } from 'lucide-react'
+import { Radio, Cpu, Battery, Users, TrendingUp, Activity } from 'lucide-react'
+import { DashboardSkeleton, ErrorState } from '@/components/ui'
+import { formatINR } from '@/utils/format'
 
 interface PeriodStats { bookings: number; completed: number; cancelled: number; revenue: number }
 
@@ -28,7 +30,7 @@ function PeriodCard({ title, stats }: { title: string; stats: PeriodStats }) {
           ['Bookings',  stats.bookings,  'bg-blue-50 text-blue-600'],
           ['Completed', stats.completed, 'bg-green-50 text-green-600'],
           ['Cancelled', stats.cancelled, 'bg-red-50 text-red-600'],
-          ['Revenue',   `₹${(stats.revenue ?? 0).toFixed(0)}`, 'bg-purple-50 text-purple-600'],
+          ['Revenue',   formatINR(stats.revenue, { whole: true }), 'bg-purple-50 text-purple-600'],
         ].map(([label, value, color]) => (
           <div key={label as string} className={`rounded-lg px-3 py-2.5 ${color as string}`}>
             <p className="text-lg font-bold">{value}</p>
@@ -41,14 +43,14 @@ function PeriodCard({ title, stats }: { title: string; stats: PeriodStats }) {
 }
 
 export default function AdminDashboard() {
-  const { data, isLoading } = useQuery({ queryKey: ['admin-dashboard'], queryFn: adminApi.getDashboard })
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['admin-dashboard'], queryFn: adminApi.getDashboard,
+  })
 
-  if (isLoading) return (
-    <div className="flex items-center justify-center h-48">
-      <Loader2 size={24} className="animate-spin text-brand-500" />
-    </div>
+  if (isLoading) return <DashboardSkeleton />
+  if (!data) return (
+    <ErrorState title="We could not load the dashboard" error={error} onRetry={() => refetch()} />
   )
-  if (!data) return null
 
   return (
     <div className="space-y-6">
@@ -58,8 +60,8 @@ export default function AdminDashboard() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard label="Stations"        value={`${data.active_stations}/${data.total_stations}`}  sub="active/total" icon={Radio}    color="bg-blue-50 text-blue-600" />
         <StatCard label="Drones"          value={`${data.active_drones}/${data.total_drones}`}      sub="active/total" icon={Cpu}      color="bg-green-50 text-green-600" />
-        <StatCard label="Batteries"       value={data.total_batteries}                              icon={Battery}     color="bg-yellow-50 text-yellow-600" />
-        <StatCard label="Users"           value={`${data.total_farmers}F / ${data.total_operators}O`} icon={Users}    color="bg-purple-50 text-purple-600" />
+        <StatCard label="Batteries"       value={data.total_batteries}                              icon={Battery}  color="bg-yellow-50 text-yellow-600" />
+        <StatCard label="Farmers"         value={data.total_farmers} sub={`${data.total_operators} operators`} icon={Users} color="bg-purple-50 text-purple-600" />
       </div>
 
       {/* Live */}

@@ -27,6 +27,9 @@ export default function HeroSlide({ slide, isActive }: HeroSlideProps) {
 
   return (
     <div
+      // An invisible slide is still in the DOM: without this a screen reader
+      // reads all three slides as if they were all on the page at once.
+      aria-hidden={!isActive}
       className={`absolute inset-0 ${
         isActive ? 'opacity-100 z-10 pointer-events-auto' : 'opacity-0 z-0 pointer-events-none'
       }`}
@@ -63,10 +66,21 @@ export default function HeroSlide({ slide, isActive }: HeroSlideProps) {
           {slide.tag}
         </p>
 
-        {/* Product Title */}
-        <h1 className="w-full text-4xl sm:text-5xl md:text-6xl font-bold text-white tracking-tight leading-tight">
-          {slide.title}
-        </h1>
+        {/* Product Title.
+            All three slides are in the DOM at once, so rendering an <h1> in each
+            gave the landing page three top-level headings. Only the slide on
+            screen is the page's heading; the others are decorative text, and
+            they are hidden from assistive technology by the aria-hidden on the
+            slide wrapper above. */}
+        {isActive ? (
+          <h1 className="w-full text-4xl sm:text-5xl md:text-6xl font-bold text-white tracking-tight leading-tight">
+            {slide.title}
+          </h1>
+        ) : (
+          <p className="w-full text-4xl sm:text-5xl md:text-6xl font-bold text-white tracking-tight leading-tight">
+            {slide.title}
+          </p>
+        )}
 
         {/* Subtitle / Highlight */}
         <p className="w-full text-xl sm:text-2xl md:text-3xl font-light text-white/90 tracking-tight mt-1 mb-3">
@@ -82,7 +96,9 @@ export default function HeroSlide({ slide, isActive }: HeroSlideProps) {
         <div className="flex w-full items-center justify-center">
           <Link
             to={slide.secondaryCta.href}
-            className="inline-flex items-center justify-center gap-1.5 px-6 sm:px-7 py-2.5 rounded-full bg-white text-black font-medium text-xs sm:text-sm hover:bg-neutral-200 active:scale-[0.98] transition-all duration-200 shadow-md"
+            // Keep Tab out of slides nobody can see.
+            tabIndex={isActive ? undefined : -1}
+            className="inline-flex items-center justify-center gap-1.5 px-6 sm:px-7 py-2.5 rounded-full bg-white text-black font-medium text-xs sm:text-sm hover:bg-neutral-200 active:scale-[0.98] transition-all duration-200 shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black/40"
           >
             {slide.secondaryCta.label}
             <ChevronRight size={15} />

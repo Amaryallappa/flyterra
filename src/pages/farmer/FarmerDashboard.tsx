@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { fieldsApi } from '@/api/fields'
+import { fieldsApi, isBookable, type Field } from '@/api/fields'
 import { bookingsApi, type BookingListItem } from '@/api/bookings'
-import { Map, CalendarPlus, Clock, CheckCircle2, ChevronRight } from 'lucide-react'
+import { Map, CalendarPlus, Clock, CheckCircle2, ChevronRight, AlertTriangle } from 'lucide-react'
 import { format } from 'date-fns'
 
 function statusBadge(status: string) {
@@ -17,7 +17,10 @@ export default function FarmerDashboard() {
   const { data: fields = [] }   = useQuery({ queryKey: ['fields'],   queryFn: fieldsApi.list })
   const { data: bookings = [] } = useQuery({ queryKey: ['bookings'], queryFn: () => bookingsApi.list() })
 
-  const verifiedFields  = fields.filter((f) => f.is_verified).length
+  // A field only counts as ready when a base station covers it AND an operator
+  // has verified it — the two gates the booking wizard enforces.
+  const readyFields     = fields.filter((f: Field) => isBookable(f)).length
+  const awaitingCoverage = fields.filter((f: Field) => f.coverage_status === 'Outside_Coverage')
   const activeBookings  = bookings.filter((b) => ['Confirmed', 'In_Progress'].includes(b.service_status))
   const recentBookings  = [...bookings].sort((a, b) => b.booking_id - a.booking_id).slice(0, 5)
 
@@ -32,7 +35,7 @@ export default function FarmerDashboard() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
           { label: 'My Fields',        value: fields.length,         icon: Map,          color: 'bg-blue-50 text-blue-600' },
-          { label: 'Verified Fields',  value: verifiedFields,        icon: CheckCircle2, color: 'bg-green-50 text-green-600' },
+          { label: 'Ready to Spray',   value: readyFields,           icon: CheckCircle2, color: 'bg-green-50 text-green-600' },
           { label: 'Active Bookings',  value: activeBookings.length, icon: Clock,        color: 'bg-yellow-50 text-yellow-600' },
           { label: 'Total Bookings',   value: bookings.length,       icon: CalendarPlus, color: 'bg-purple-50 text-purple-600' },
         ].map(({ label, value, icon: Icon, color }) => (
@@ -45,6 +48,45 @@ export default function FarmerDashboard() {
           </div>
         ))}
       </div>
+
+      {/* First run — nothing on record yet. Not a redirect: this is the
+          farmer's own home page and they should keep control of it, but there
+          should be exactly one obvious thing to do. */}
+      {fields.length === 0 && (
+        <div data-testid="dashboard-no-fields"
+          className="card border-2 border-dashed border-brand-300 bg-brand-50 text-center py-10">
+          <Map size={40} className="mx-auto text-brand-500 mb-3" />
+          <p className="font-semibold text-gray-900">Start by adding your first field</p>
+          <p className="text-sm text-gray-600 mt-1 max-w-md mx-auto">
+            Draw the boundary on a satellite map and we will tell you straight away whether a base station
+            serves your area.
+          </p>
+          <Link to="/farmer/fields/new" className="btn-primary mt-5 inline-flex items-center gap-2">
+            <Map size={16} /> Add My First Field
+          </Link>
+        </div>
+      )}
+
+      {/* Areas we do not reach yet */}
+      {awaitingCoverage.length > 0 && (
+        <Link to="/farmer/fields" data-testid="dashboard-coverage-banner"
+          className="card bg-amber-50 border-amber-200 hover:shadow-md transition-shadow flex items-start gap-3">
+          <AlertTriangle size={18} className="text-amber-600 flex-shrink-0 mt-0.5" />
+          <div className="text-sm">
+            <p className="font-semibold text-amber-900">
+              {awaitingCoverage.length === 1
+                ? `"${awaitingCoverage[0].field_name}" is outside our service area`
+                : `${awaitingCoverage.length} fields are outside our service area`}
+            </p>
+            <p className="text-amber-700 mt-0.5">
+              We're working on bringing drone spraying to{' '}
+              {awaitingCoverage.length === 1 ? 'this area' : 'these areas'}. Our team has been notified and will contact
+              you as soon as a base station reaches you.
+            </p>
+          </div>
+          <ChevronRight size={18} className="text-amber-400 ml-auto flex-shrink-0" />
+        </Link>
+      )}
 
       {/* Quick actions */}
       <div className="grid md:grid-cols-2 gap-4">

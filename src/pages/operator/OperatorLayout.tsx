@@ -1,7 +1,8 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, Map, ClipboardList, Cpu, LogOut, Menu, X } from 'lucide-react'
+import { NavLink, useNavigate, Link } from 'react-router-dom'
+import { LayoutDashboard, Map, ClipboardList, Cpu, LogOut, Menu, X, ShieldAlert, ArrowLeft } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
+import { PageOutlet } from '@/components/PageOutlet'
 
 const nav = [
   { to: '/operator',        icon: LayoutDashboard, label: 'Dashboard',      end: true },
@@ -29,7 +30,7 @@ export default function OperatorLayout() {
           <button onClick={() => setOpen(false)} className="ml-auto lg:hidden"><X size={18} /></button>
         </div>
         <div className="px-4 py-3 mx-3 mt-3 bg-brand-50 rounded-lg">
-          <p className="text-xs text-brand-600 font-medium">Operator</p>
+          <p className="text-xs text-brand-600 font-medium">{user?.role === 'Admin' ? 'Admin (operator view)' : 'Operator'}</p>
           <p className="text-sm font-semibold text-gray-900 truncate">{user?.full_name ?? user?.username}</p>
         </div>
         <nav className="flex-1 px-3 py-4 space-y-1">
@@ -56,7 +57,22 @@ export default function OperatorLayout() {
           <button onClick={() => setOpen(true)} className="lg:hidden text-gray-500 mr-4"><Menu size={22} /></button>
           <span className="font-semibold text-gray-700">Operator Dashboard</span>
         </header>
-        <main className="flex-1 overflow-y-auto p-4 lg:p-6 page-enter"><Outlet /></main>
+        {user?.role === 'Admin' && (
+          <div data-testid="admin-in-operator-banner"
+            className="flex flex-wrap items-center gap-2 bg-amber-100 border-b border-amber-300 text-amber-900 px-4 lg:px-6 py-2.5">
+            <ShieldAlert size={16} className="shrink-0" />
+            <span className="text-sm font-semibold">Viewing as Admin — operator area.</span>
+            <span className="text-xs">
+              Every operator action here is live: verifying a field, launching a job and commanding a drone all
+              take effect for real.
+            </span>
+            <Link to="/admin" className="ml-auto text-xs font-bold underline flex items-center gap-1 whitespace-nowrap">
+              <ArrowLeft size={12} /> Back to admin
+            </Link>
+          </div>
+        )}
+
+        <PageOutlet />
       </div>
     </div>
   )

@@ -4,14 +4,27 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/hecterra logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="HecTerra - Autonomous Drone Pesticide Spraying Service for Modern Farmers" />
+    <meta name="description" content="HecTerra — book an autonomous drone to spray your field. Draw your boundary on a map, choose a time slot, pay online. Centimetre-accurate RTK flight across India." />
     <title>HecTerra — Precision Drone Spraying</title>
+    <meta name="theme-color" content="#18181B" />
+
+    <!-- Open Graph / link previews -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="HecTerra" />
+    <meta property="og:title" content="HecTerra — Precision Drone Spraying for Indian Farms" />
+    <meta property="og:description" content="Book an autonomous drone to spray your field. Draw your boundary, pick a slot, pay online. Centimetre-accurate RTK flight, no chemical contact." />
+    <meta property="og:image" content="/media/hero/images/hero-poster-1.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <!-- gstatic serves the font files themselves; without this preconnect the
+         browser pays for a fresh TLS handshake after the CSS has parsed. -->
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@latest/dist/leaflet-geoman.css" />
-    <!-- Razorpay -->
-    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+    <!-- Leaflet and Geoman CSS are bundled from node_modules in src/main.tsx. -->
+    <!-- Razorpay checkout. Only the last step of a booking needs it; it is
+         deferred so it never blocks the first paint of any other page. -->
+    <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
   </head>
   <body>
     <div id="root"></div>

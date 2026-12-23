@@ -1334,11 +1334,20 @@
       const ts = new Date().toLocaleTimeString('en-GB');
       const line = document.createElement('div');
       line.className = 'log-line';
-      line.innerHTML = `<span class="log-ts">${ts}</span><span class="log-${level}">${level}</span><span class="log-msg">${msg}</span>`;
+      // Built with textContent, never innerHTML: `msg` can be text straight off
+      // a drone, and innerHTML would let a device execute script in an admin's
+      // browser (security audit T3 / P7).
+      const mk = (cls, text) => {
+        const span = document.createElement('span');
+        span.className = cls;
+        span.textContent = String(text);
+        return span;
+      };
+      line.append(mk('log-ts', ts), mk('log-' + level, level), mk('log-msg', msg));
       logEl.insertBefore(line, logEl.firstChild);
       if (logEl.children.length > 300) logEl.removeChild(logEl.lastChild);
     }
-    function clearLog() { logEl.innerHTML = ''; }
+    function clearLog() { logEl.replaceChildren(); }
 
     // ─── WebRTC Architecture (Data Channel & Video) ──────────────────────────────
     let pc = null;
@@ -1347,7 +1356,7 @@
 
     async function connectWebRTC() {
       const rtcPill = document.getElementById('p-rtc');
-      rtcPill.innerHTML = '◌ WebRTC Connecting...';
+      rtcPill.textContent = '\u25CC WebRTC Connecting...';
       rtcPill.className = 'pill pill-yellow';
 
       pc = new RTCPeerConnection({
@@ -1367,7 +1376,7 @@
       dataChannel = pc.createDataChannel("drone-data");
 
       dataChannel.onopen = () => {
-        rtcPill.innerHTML = '● WebRTC Connected';
+        rtcPill.textContent = '\u25CF WebRTC Connected';
         rtcPill.className = 'pill pill-green';
         log('INFO', 'Data Channel open (Ready for Commands & Telemetry)');
       };
@@ -1386,7 +1395,7 @@
       };
 
       dataChannel.onclose = () => {
-        rtcPill.innerHTML = '● WebRTC Disconnected';
+        rtcPill.textContent = '\u25CF WebRTC Disconnected';
         rtcPill.className = 'pill pill-red';
         document.getElementById('vid-latency').style.color = 'var(--red)';
         log('WARN', 'WebRTC connection lost. Retrying in 5s...');
@@ -1575,10 +1584,10 @@
       // Update MAVLink Connectivity pill
       const mavPill = document.getElementById('p-mav');
       if (mavOk) {
-        mavPill.innerHTML = '<span class="dot dot-green"></span> MAVLink OK';
+        mavPill.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot dot-green' }), ' MAVLink OK');
         mavPill.className = 'pill pill-green';
       } else {
-        mavPill.innerHTML = '<span class="dot dot-red"></span> MAVLink Disconnected';
+        mavPill.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot dot-red' }), ' MAVLink Disconnected');
         mavPill.className = 'pill pill-red';
       }
 
@@ -1773,7 +1782,7 @@
 
     function renderWPTable() {
       const tbody = document.getElementById('wp-tbody');
-      tbody.innerHTML = '';
+      tbody.replaceChildren();
 
       // Update flight path line on the map based on the waypoints
       const pathCoords = waypoints.map(wp => [wp.lat, wp.lon]);
@@ -1785,16 +1794,47 @@
       }
 
       waypoints.forEach((wp, i) => {
+        // Built node by node rather than with innerHTML: waypoint values come
+        // from an imported mission file, and interpolating them into markup —
+        // including into inline onchange handlers — executes whatever that file
+        // contains (security audit T3 / P7).
         const tr = document.createElement('tr');
-        tr.innerHTML = `
-        <td>${i}</td>
-        <td>WP</td>
-        <td><input type='number' step='0.000001' value='${wp.lat}' onchange='waypoints[${i}].lat = parseFloat(this.value);' style='width:70px; background:var(--bg); border:1px solid var(--border);'></td>
-        <td><input type='number' step='0.000001' value='${wp.lon}' onchange='waypoints[${i}].lon = parseFloat(this.value);' style='width:70px; background:var(--bg); border:1px solid var(--border);'></td>
-        <td><input type='number' step='0.1' value='${wp.alt || 15}' onchange='waypoints[${i}].alt = parseFloat(this.value);' style='width:40px; background:var(--bg); border:1px solid var(--border);'></td>
-        <td><input type='number' step='0.1' value='${wp.speed || 5}' onchange='waypoints[${i}].speed = parseFloat(this.value);' style='width:40px; background:var(--bg); border:1px solid var(--border);'></td>
-        <td><button class="wp-del-btn" onclick="waypoints.splice(${i},1);renderWPTable()">✕</button></td>
-      `;
+
+        const cell = (text) => {
+          const td = document.createElement('td');
+          td.textContent = text;
+          return td;
+        };
+
+        const numCell = (value, step, width, onCommit) => {
+          const td = document.createElement('td');
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.step = String(step);
+          input.value = String(value);
+          input.style.cssText = `width:${width}px; background:var(--bg); border:1px solid var(--border);`;
+          input.addEventListener('change', () => onCommit(parseFloat(input.value)));
+          td.appendChild(input);
+          return td;
+        };
+
+        tr.append(
+          cell(i),
+          cell('WP'),
+          numCell(wp.lat, 0.000001, 70, (v) => { waypoints[i].lat = v; }),
+          numCell(wp.lon, 0.000001, 70, (v) => { waypoints[i].lon = v; }),
+          numCell(wp.alt || 15, 0.1, 40, (v) => { waypoints[i].alt = v; }),
+          numCell(wp.speed || 5, 0.1, 40, (v) => { waypoints[i].speed = v; }),
+        );
+
+        const delTd = document.createElement('td');
+        const delBtn = document.createElement('button');
+        delBtn.className = 'wp-del-btn';
+        delBtn.textContent = '\u2715';
+        delBtn.addEventListener('click', () => { waypoints.splice(i, 1); renderWPTable(); });
+        delTd.appendChild(delBtn);
+        tr.appendChild(delTd);
+
         tbody.appendChild(tr);
       });
       document.getElementById('mp-status').textContent = `${waypoints.length} items`;

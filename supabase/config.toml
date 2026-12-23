@@ -1,0 +1,57 @@
+# Supabase CLI configuration for HecTerra.
+#
+# Only the Edge Function settings are declared here, so that
+#   supabase functions deploy <name> --project-ref dxuxbmrkoflzbmpegkye
+# reproduces exactly what was deployed through the management API: in
+# particular the verify_jwt flag, which is a property of the deployment and not
+# of the code.
+#
+# Everything else (db, auth, storage, realtime) is intentionally left out so
+# the CLI's defaults apply and nothing here can drift from the live project's
+# dashboard settings.
+project_id = "dxuxbmrkoflzbmpegkye"
+
+# ── Signed-in callers only ───────────────────────────────────────────────────
+# verify_jwt rejects a caller with no valid JWT at the gateway, before any code
+# runs. It does NOT prove a role — each function still looks the caller's role
+# up in `accounts` with the service client (see functions/_shared/auth.ts).
+
+[functions.booking-slots]
+verify_jwt = true
+
+[functions.booking-create]
+verify_jwt = true
+
+[functions.booking-verify-payment]
+verify_jwt = true
+
+[functions.operations-launch]
+verify_jwt = true
+
+[functions.operator-actions]
+verify_jwt = true
+
+[functions.coverage-admin]
+verify_jwt = true
+
+[functions.admin-users]
+verify_jwt = true
+
+[functions.admin-assets]
+verify_jwt = true
+
+# ── Public by necessity ──────────────────────────────────────────────────────
+# A signed-out visitor has no JWT, and these three are how you get one. Each
+# says in its header comment what makes it safe without a token: register and
+# auth-register can only create Farmer accounts for an anonymous caller (the
+# role comes from app_metadata, never the request body), and auth-login cannot
+# be reached past the password check.
+
+[functions.register]
+verify_jwt = false
+
+[functions.auth-register]
+verify_jwt = false
+
+[functions.auth-login]
+verify_jwt = false

@@ -1,10 +1,24 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { adminApi } from '@/api/admin'
+import { apiErrorMsg } from '@/api/client'
 import { useForm } from 'react-hook-form'
+import { MapContainer, TileLayer, Marker, useMapEvents, LayersControl } from 'react-leaflet'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
 import { Plus, Trash2, Edit2, Loader2, X, Droplets, Zap, Activity,
-         Wind, MapPin, Wifi, WifiOff } from 'lucide-react'
+         Wind, MapPin, Wifi, WifiOff, Radio, ChevronRight, AlertTriangle, Plane } from 'lucide-react'
 import toast from 'react-hot-toast'
+import {
+  telemetryApi, subscribeStationState, subscribeDroneState, stationPhaseLabel,
+  ageMs, ageText, STALE_HEARTBEAT_MS,
+  type StationState, type DroneStateRow,
+} from '@/api/telemetry'
+import {
+  CardListSkeleton, EmptyState, ErrorState, IconButton, Table, TableSkeleton,
+} from '@/components/ui'
+import { formatDateIST, formatDateTimeIST } from '@/utils/format'
 
 interface Station {
   station_id: number; station_serial_no: string; status: string
@@ -12,6 +26,7 @@ interface Station {
   minutes_per_acre: number; station_refill_time_mins: number
   base_setup_time_mins: number; operation_mode: string
   price_per_acre: number; daily_start_time: string; daily_end_time: string
+  cover_open_time: string
   area_per_refill: number
 }
 
@@ -27,6 +42,23 @@ interface StationHealth {
     charge_pct?: number
   }> | null
   station_online: boolean
+}
+
+const NEW_STATION = {
+  station_serial_no: '',
+  active_date: '',
+  status: 'Active',
+  minutes_per_acre: 10,
+  station_refill_time_mins: 5,
+  base_setup_time_mins: 15,
+  operation_mode: 'Spray',
+  price_per_acre: 550,
+  daily_start_time: '06:00',
+  daily_end_time: '18:00',
+  cover_open_time: '06:00',
+  last_known_lat: 20.5937,
+  last_known_lng: 78.9629,
+  area_per_refill: 10,
 }
 
 function statusBadge(s: string) {
@@ -104,7 +136,7 @@ function SlotCard({ name, slot }: {
 
 // ── Station Health Modal ───────────────────────────────────────────────────────
 function StationHealthModal({ station, onClose }: { station: Station; onClose: () => void }) {
-  const { data: health, isLoading } = useQuery<StationHealth>({
+  const { data: health, isLoading, error, refetch } = useQuery<StationHealth>({
     queryKey: ['station-health', station.station_id],
     queryFn: () => adminApi.getStationHealth(station.station_id),
     refetchInterval: 5_000,   // matches the 5s health broadcast rate
@@ -154,9 +186,7 @@ function StationHealthModal({ station, onClose }: { station: Station; onClose: (
                 </span>
               )
             )}
-            <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1">
-              <X size={20} />
-            </button>
+            <IconButton icon={X} label="Close" onClick={onClose} />
           </div>
         </div>
 
@@ -266,7 +296,7 @@ function StationHealthModal({ station, onClose }: { station: Station; onClose: (
               <span className="flex items-center gap-1">
                 <MapPin size={11} />
                 {health.last_health_ts
-                  ? `Last update: ${new Date(health.last_health_ts).toLocaleTimeString()}`
+                  ? `Last update: ${formatDateTimeIST(health.last_health_ts, { seconds: true })}`
                   : 'No health data received yet'}
               </span>
               <span className="text-gray-300">Auto-refreshes every 5 s</span>
@@ -274,16 +304,12 @@ function StationHealthModal({ station, onClose }: { station: Station; onClose: (
 
           </div>
         ) : (
-          <div className="p-8 text-center text-gray-400">Failed to load station health.</div>
+          <ErrorState compact title="We could not load this station's health" error={error} onRetry={() => refetch()} />
         )}
       </div>
     </div>
   )
 }
-
-
-import { MapContainer, TileLayer, Marker, useMapEvents, LayersControl } from 'react-leaflet'
-import L from 'leaflet'
 
 // Fix default marker icon
 // @ts-expect-error icon fix
@@ -326,13 +352,101 @@ function MapPicker({ lat, lng, onChange }: { lat: number; lng: number; onChange:
 }
 
 // ── Main page ──────────────────────────────────────────────────────────────────
+/* ── Live strip ────────────────────────────────────────────────────────────────
+ * One line per station: what it is doing now, straight off station_state over
+ * Realtime, with a link into the full live console. Seeded by one fetch; there
+ * is no polling (the 1 s tick only ages the heartbeat text).
+ */
+function LiveStrip() {
+  const statesQ = useQuery({ queryKey: ['station-states-all'], queryFn: telemetryApi.listStationStates })
+  const dronesQ = useQuery({ queryKey: ['drone-states-all'],  queryFn: telemetryApi.listDroneStates })
+  const metaQ   = useQuery({ queryKey: ['station-meta-all'],  queryFn: telemetryApi.listStations })
+
+  const [states, setStates] = useState<StationState[]>([])
+  const [drones, setDrones] = useState<DroneStateRow[]>([])
+  useEffect(() => { if (statesQ.data) setStates(statesQ.data) }, [statesQ.data])
+  useEffect(() => { if (dronesQ.data) setDrones(dronesQ.data) }, [dronesQ.data])
+
+  useEffect(() => {
+    const offs = states.map((st) => subscribeStationState(st.station_id, (r) =>
+      setStates((prev) => prev.map((x) => x.station_id === r.station_id ? { ...x, ...r } : x))))
+    return () => { offs.forEach((o) => o()) }
+  }, [states.length])   // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const offs = drones.map((d) => subscribeDroneState(d.drone_id, (r) =>
+      setDrones((prev) => prev.map((x) => x.drone_id === r.drone_id ? { ...x, ...r } : x))))
+    return () => { offs.forEach((o) => o()) }
+  }, [drones.length])   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(t)
+  }, [])
+
+  if (metaQ.isLoading || statesQ.isLoading) return <CardListSkeleton count={1} />
+
+  return (
+    <div className="card !p-0 overflow-hidden" data-testid="station-live-strip">
+      <div className="px-4 py-2.5 border-b border-neutral-100 flex items-center gap-2">
+        <Activity size={13} className="text-neutral-400" />
+        <p className="text-[11px] font-bold uppercase tracking-wide text-neutral-400">Live now</p>
+        <span className="text-[11px] text-neutral-400 ml-auto">updates by itself</span>
+      </div>
+      {!metaQ.data || !statesQ.data ? (
+        <ErrorState compact title="We could not load the live status" error={metaQ.error ?? statesQ.error}
+          onRetry={() => { metaQ.refetch(); statesQ.refetch() }} />
+      ) : metaQ.data.length === 0 ? (
+        <p className="px-4 py-4 text-sm text-neutral-500">No stations yet.</p>
+      ) : metaQ.data.map((m) => {
+        const st = states.find((x) => x.station_id === m.station_id) ?? null
+        const dr = drones.find((x) => x.operation_id != null && st?.operation_id === x.operation_id)
+        const age = ageMs(st?.last_heartbeat, now)
+        const stale = age == null || age > STALE_HEARTBEAT_MS
+        const phase = stationPhaseLabel(st, [])
+        return (
+          <Link key={m.station_id} to={`/admin/stations/${m.station_id}/live`}
+            className="flex items-center gap-3 px-4 py-3 border-b border-neutral-100 last:border-0 hover:bg-neutral-50 transition-colors">
+            <Radio size={15} className={stale ? 'text-neutral-300' : 'text-emerald-600'} />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-neutral-900 truncate">
+                {m.station_serial_no}
+                <span className="font-normal text-neutral-400"> · {m.status}</span>
+              </p>
+              <p className="text-xs text-neutral-500 truncate">
+                {st ? phase.title : 'no state reported'}
+                {st?.water_level_l != null && ` · water ${Number(st.water_level_l).toFixed(1)} L`}
+                {st?.drone_docked && ' · drone docked'}
+              </p>
+            </div>
+            {dr && (
+              <span className="hidden sm:flex items-center gap-1 text-xs text-neutral-500">
+                <Plane size={12} /> {dr.battery_pct != null ? `${dr.battery_pct}%` : '—'}
+                {dr.spraying && <span className="badge-blue ml-1 !py-0">spraying</span>}
+              </span>
+            )}
+            {st?.last_error && <AlertTriangle size={14} className="text-rose-500 shrink-0" />}
+            {stale ? (
+              <span className="badge-yellow whitespace-nowrap">stale · {ageText(age)}</span>
+            ) : (
+              <span className="badge-green whitespace-nowrap">live · {ageText(age)}</span>
+            )}
+            <ChevronRight size={16} className="text-neutral-300 shrink-0" />
+          </Link>
+        )
+      })}
+    </div>
+  )
+}
+
 export default function StationsPage() {
   const qc = useQueryClient()
   const [showForm, setShowForm]       = useState(false)
   const [editing, setEditing]         = useState<Station | null>(null)
   const [healthStation, setHealth]    = useState<Station | null>(null)
 
-  const { data: stations = [], isLoading } = useQuery({
+  const { data: stations, isLoading, error, refetch } = useQuery<Station[]>({
     queryKey: ['admin-stations'],
     queryFn: adminApi.listStations,
   })
@@ -363,46 +477,45 @@ export default function StationsPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-stations'] })
       toast.success(editing ? 'Station updated' : 'Station created')
-      setShowForm(false); setEditing(null); reset()
+      setShowForm(false); setEditing(null)
     },
-    onError: (err: any) => toast.error(err.message || 'Save failed'),
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not save the station')),
   })
 
   const del = useMutation({
     mutationFn: (id: number) => adminApi.deleteStation(id),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin-stations'] }); toast.success('Deleted') },
-    onError: () => toast.error('Delete failed'),
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not delete the station')),
   })
 
-  if (isLoading) return (
-    <div className="flex justify-center py-20">
-      <Loader2 size={24} className="animate-spin text-brand-500" />
+  const openAdd = () => { setEditing(null); reset(NEW_STATION); setShowForm(true) }
+  const openEdit = (s: Station) => { setEditing(s); reset(s); setShowForm(true) }
+
+  const location = (s: Station) => s.last_known_lat != null && s.last_known_lng != null
+    ? `${s.last_known_lat.toFixed(4)}, ${s.last_known_lng.toFixed(4)}`
+    : null
+
+  const actions = (s: Station) => (
+    <div className="flex items-center gap-1">
+      <button onClick={() => setHealth(s)}
+        className="text-xs font-medium min-h-[36px] px-3 rounded-lg bg-blue-50 text-blue-700
+                   hover:bg-blue-100 flex items-center gap-1">
+        <Activity size={12} aria-hidden /> Health
+      </button>
+      <IconButton icon={Edit2} label={`Edit ${s.station_serial_no}`} onClick={() => openEdit(s)} />
+      <IconButton icon={Trash2} danger label={`Delete ${s.station_serial_no}`} disabled={del.isPending}
+        onClick={() => { if (confirm(`Delete station ${s.station_serial_no}?`)) del.mutate(s.station_id) }} />
     </div>
   )
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900">Base Stations ({stations.length})</h1>
-        <button onClick={() => { 
-          setShowForm(true); 
-          setEditing(null); 
-          reset({
-            status: 'Active',
-            minutes_per_acre: 10,
-            station_refill_time_mins: 5,
-            base_setup_time_mins: 15,
-            operation_mode: 'Spray',
-            price_per_acre: 550,
-            daily_start_time: '06:00',
-            daily_end_time: '18:00',
-            last_known_lat: 20.5937,
-            last_known_lng: 78.9629,
-            area_per_refill: 10,
-          }) 
-        }}
-          className="btn-primary flex items-center gap-2"><Plus size={16} /> Add Station</button>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-gray-900">Base Stations{stations && ` (${stations.length})`}</h1>
+        <button onClick={openAdd} className="btn-primary shrink-0"><Plus size={16} /> Add Station</button>
       </div>
+
+      <LiveStrip />
 
       {/* Form modal */}
       {showForm && (
@@ -410,7 +523,7 @@ export default function StationsPage() {
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl p-6 my-8">
             <div className="flex items-center justify-between mb-6">
               <h2 className="font-bold text-lg">{editing ? 'Edit Station' : 'Add Station'}</h2>
-              <button onClick={() => { setShowForm(false); setEditing(null) }}><X size={20} /></button>
+              <IconButton icon={X} label="Close" onClick={() => { setShowForm(false); setEditing(null) }} />
             </div>
             <form onSubmit={handleSubmit((d) => create.mutate(d))} className="space-y-6">
               <div className="grid grid-cols-2 gap-4">
@@ -492,6 +605,16 @@ export default function StationsPage() {
                     <input {...register('daily_end_time')} type="time" className="input" />
                   </div>
                 </div>
+
+                <div className="mt-4">
+                  <label htmlFor="cover_open_time" className="block text-sm font-medium text-gray-700 mb-1">Covers open every day at (IST)</label>
+                  <input id="cover_open_time" {...register('cover_open_time', { required: true })} type="time" className="input"
+                    aria-describedby="cover_open_help" />
+                  <p id="cover_open_help" className="text-xs text-gray-500 mt-1">
+                    The glass covers flip open at this time and close when all of the day's work is done.
+                    On a day with no jobs they close at Daily End.
+                  </p>
+                </div>
               </div>
 
               <div className="border-t border-gray-100 pt-4">
@@ -525,53 +648,54 @@ export default function StationsPage() {
         </div>
       )}
 
-      {/* Table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm bg-white rounded-xl border border-gray-100 overflow-hidden">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr>
-              {['ID', 'Serial No', 'Status', 'Location', 'Active Date', ''].map((h) => (
-                <th key={h} className="px-4 py-3 text-left font-medium text-xs uppercase tracking-wide">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-50">
-            {stations.map((s: Station) => (
-              <tr key={s.station_id} className="hover:bg-gray-50">
-                <td className="px-4 py-3 font-mono text-gray-500">#{s.station_id}</td>
-                <td className="px-4 py-3">
-                  <button
-                    onClick={() => setHealth(s)}
-                    className="font-medium text-blue-600 hover:text-blue-800 hover:underline"
-                  >
-                    {s.station_serial_no}
-                  </button>
-                </td>
-                <td className="px-4 py-3">{statusBadge(s.status)}</td>
-                <td className="px-4 py-3 text-gray-500">
-                  {s.last_known_lat
-                    ? `${s.last_known_lat.toFixed(4)}, ${s.last_known_lng?.toFixed(4)}`
-                    : '—'}
-                </td>
-                <td className="px-4 py-3 text-gray-500">{s.active_date}</td>
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-2">
-                    <button onClick={() => setHealth(s)}
-                      className="text-xs font-medium px-2 py-1 rounded bg-blue-50 text-blue-700
-                                 hover:bg-blue-100 flex items-center gap-1">
-                      <Activity size={11} /> Health
-                    </button>
-                     <button onClick={() => { setEditing(s); reset(s); setShowForm(true) }}
-                      className="text-gray-400 hover:text-blue-600 p-1"><Edit2 size={14} /></button>
-                    <button onClick={() => { if (confirm('Delete?')) del.mutate(s.station_id) }}
-                      className="text-gray-400 hover:text-red-600 p-1"><Trash2 size={14} /></button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {isLoading ? <TableSkeleton cols={5} /> : !stations ? (
+        <ErrorState title="We could not load the stations" error={error} onRetry={() => refetch()} />
+      ) : stations.length === 0 ? (
+        <EmptyState icon={Radio} title="No stations yet"
+          description="Add your first base station to start serving the fields around it." />
+      ) : (
+        <>
+          <Table.CardList items={stations} getKey={(s) => s.station_id} render={(s) => (
+            <>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-medium text-gray-900 truncate">{s.station_serial_no}</p>
+                  <p className="text-xs text-gray-500">
+                    {location(s) ?? 'No location'} · Active since {formatDateIST(s.active_date)}
+                  </p>
+                </div>
+                {statusBadge(s.status)}
+              </div>
+              {actions(s)}
+            </>
+          )} />
+
+          <Table className="hidden sm:block">
+            <Table.Root>
+              <Table.Head>
+                <tr>
+                  <Table.HeaderCell sticky>Serial No</Table.HeaderCell>
+                  <Table.HeaderCell>Status</Table.HeaderCell>
+                  <Table.HeaderCell>Location</Table.HeaderCell>
+                  <Table.HeaderCell>Active Date</Table.HeaderCell>
+                  <Table.HeaderCell><span className="sr-only">Actions</span></Table.HeaderCell>
+                </tr>
+              </Table.Head>
+              <Table.Body>
+                {stations.map((s) => (
+                  <Table.Row key={s.station_id}>
+                    <Table.Cell sticky className="font-medium">{s.station_serial_no}</Table.Cell>
+                    <Table.Cell>{statusBadge(s.status)}</Table.Cell>
+                    <Table.Cell className="whitespace-nowrap">{location(s) ?? '—'}</Table.Cell>
+                    <Table.Cell className="whitespace-nowrap">{formatDateIST(s.active_date)}</Table.Cell>
+                    <Table.Cell>{actions(s)}</Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Root>
+          </Table>
+        </>
+      )}
 
       {/* Health modal */}
       {healthStation && (
