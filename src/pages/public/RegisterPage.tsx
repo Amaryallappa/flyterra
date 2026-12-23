@@ -73,7 +73,9 @@ export default function RegisterPage() {
 
       toast.success('Account created')
       await login(data.email.trim(), data.password, 'Farmer')
-      navigate('/farmer', { replace: true })
+      // first stop for a new farmer; the dashboard won't send them here again
+      sessionStorage.setItem('ht-first-field-sent', '1')
+      navigate('/farmer/fields/new', { replace: true })
     } catch (err) {
       const message = apiErrorMsg(err, 'We could not create your account. Please try again.')
       setFormError(message)

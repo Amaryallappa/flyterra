@@ -1,3 +1,4 @@
+import { useAuth } from '@/contexts/AuthContext'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useMutation, keepPreviousData } from '@tanstack/react-query'
 import { fieldsApi, Field } from '@/api/fields'
@@ -112,6 +113,7 @@ function useDebounced<T>(value: T, ms: number): T {
 
 export default function BookServicePage() {
   const navigate = useNavigate()
+  const { user } = useAuth()
   const [step, setStep] = useState(0)
   const [state, setState] = useState<WizardState>({
     selectedFields: [],
@@ -297,6 +299,12 @@ export default function BookServicePage() {
       name:     'HecTerra',
       description: 'Drone Spray Service',
       order_id: rz.razorpay_order_id,
+      // The farmer gave these at sign-up; don't make them type them again.
+      prefill: {
+        name:    user?.full_name ?? '',
+        email:   user?.email ?? '',
+        contact: user?.mobile_number ?? '',
+      },
       handler: async (response: {
         razorpay_order_id: string
         razorpay_payment_id: string
@@ -315,7 +323,6 @@ export default function BookServicePage() {
           toast.error('Payment verification failed. Contact support.')
         }
       },
-      prefill: {},
       theme: { color: '#16a34a' },
     }
     // @ts-expect-error Razorpay loaded via CDN

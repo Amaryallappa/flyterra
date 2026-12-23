@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { useEffect } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { fieldsApi, isBookable, type Field } from '@/api/fields'
 import { bookingsApi, type BookingListItem } from '@/api/bookings'
 import { Map, CalendarPlus, Clock, CheckCircle2, ChevronRight, AlertTriangle } from 'lucide-react'
@@ -17,9 +18,21 @@ function statusBadge(status: string) {
 const fieldNames = (b: BookingListItem) =>
   b.booking_fields?.map((bf) => bf.fields?.field_name).filter(Boolean).join(', ') ?? ''
 
+const FIRST_FIELD_SENT = 'ht-first-field-sent'
+
 export default function FarmerDashboard() {
   const fieldsQ   = useQuery({ queryKey: ['fields'],   queryFn: fieldsApi.list })
   const bookingsQ = useQuery({ queryKey: ['bookings'], queryFn: () => bookingsApi.list() })
+  const navigate = useNavigate()
+
+  // No field yet: go straight to drawing the first one. Only once per visit,
+  // so the farmer can still come back here with the Dashboard link.
+  const noFields = !!fieldsQ.data && fieldsQ.data.length === 0
+  useEffect(() => {
+    if (!noFields || sessionStorage.getItem(FIRST_FIELD_SENT)) return
+    sessionStorage.setItem(FIRST_FIELD_SENT, '1')
+    navigate('/farmer/fields/new', { replace: true })
+  }, [noFields, navigate])
 
   if (fieldsQ.isLoading || bookingsQ.isLoading) return <DashboardSkeleton />
   // Without this a failed request looked like an account with no fields, and
@@ -65,9 +78,7 @@ export default function FarmerDashboard() {
         ))}
       </div>
 
-      {/* First run — nothing on record yet. Not a redirect: this is the
-          farmer's own home page and they should keep control of it, but there
-          should be exactly one obvious thing to do. */}
+      {/* First run — shown if the farmer comes back here before adding a field. */}
       {fields.length === 0 && (
         <div data-testid="dashboard-no-fields"
           className="card border-2 border-dashed border-brand-300 bg-brand-50 text-center py-10">
