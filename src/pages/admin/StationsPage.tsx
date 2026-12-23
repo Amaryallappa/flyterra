@@ -29,6 +29,9 @@ interface Station {
   price_per_acre: number; daily_start_time: string; daily_end_time: string
   cover_open_time: string
   area_per_refill: number
+  pad_auto_charge: boolean
+  pad_charge_start_delay_s: number
+  pad_charge_stop_before_arm_s: number
 }
 
 interface StationHealth {
@@ -57,6 +60,9 @@ const NEW_STATION = {
   daily_start_time: '06:00',
   daily_end_time: '18:00',
   cover_open_time: '06:00',
+  pad_auto_charge: true,
+  pad_charge_start_delay_s: 10,
+  pad_charge_stop_before_arm_s: 10,
   last_known_lat: 20.5937,
   last_known_lng: 78.9629,
   area_per_refill: 10,
@@ -460,6 +466,9 @@ export default function StationsPage() {
         base_setup_time_mins: Number(d.base_setup_time_mins),
         price_per_acre: Number(d.price_per_acre),
         area_per_refill: Number(d.area_per_refill),
+        pad_auto_charge: !!d.pad_auto_charge,
+        pad_charge_start_delay_s: Number(d.pad_charge_start_delay_s),
+        pad_charge_stop_before_arm_s: Number(d.pad_charge_stop_before_arm_s),
         last_known_lat: d.last_known_lat === "" ? null : Number(d.last_known_lat),
         last_known_lng: d.last_known_lng === "" ? null : Number(d.last_known_lng),
       }
@@ -605,6 +614,30 @@ export default function StationsPage() {
                     The glass covers flip open at this time and close when all of the day's work is done.
                     On a day with no jobs they close at Daily End.
                   </p>
+                </div>
+
+                {/* Charging on the landing pad */}
+                <div className="mt-4 rounded-xl border border-gray-200 p-3 space-y-3">
+                  <label className="flex items-start gap-2.5 text-sm text-gray-700 select-none">
+                    <input type="checkbox" {...register('pad_auto_charge')} className="mt-0.5" />
+                    <span>
+                      <span className="font-medium text-gray-900">Auto charge on pad</span>
+                      <span className="block text-xs text-gray-500">
+                        When the drone lands and switches off on the pad, the station turns the charger on.
+                        Before every take-off it turns it off first. Untick to never charge on the pad.
+                      </span>
+                    </span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="pad_start" className="block text-sm font-medium text-gray-700 mb-1">Start charging after landing (s)</label>
+                      <input id="pad_start" {...register('pad_charge_start_delay_s')} type="number" min={0} max={600} step={1} className="input" />
+                    </div>
+                    <div>
+                      <label htmlFor="pad_stop" className="block text-sm font-medium text-gray-700 mb-1">Charger off before arming (s)</label>
+                      <input id="pad_stop" {...register('pad_charge_stop_before_arm_s')} type="number" min={0} max={600} step={1} className="input" />
+                    </div>
+                  </div>
                 </div>
               </div>
 

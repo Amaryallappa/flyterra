@@ -24,6 +24,24 @@ In Supabase, under Authentication > URL Configuration, allow
 
 Test on hecterra.in. The server refuses calls from Netlify preview addresses.
 
+## Password-reset email (one-time setup in Supabase)
+
+So that a mail app or virus scanner opening the link first cannot use it up,
+the reset email should open our page, which uses the code only when the
+person presses **Continue**.
+
+1. Supabase → Authentication → URL Configuration: Site URL `https://hecterra.in`,
+   and Redirect URLs include `https://hecterra.in/reset-password`.
+2. Supabase → Authentication → Emails → **Reset Password**: replace the link in
+   the message body with this one and save:
+
+   ```html
+   <a href="{{ .SiteURL }}/reset-password?token_hash={{ .TokenHash }}&type=recovery">Reset password</a>
+   ```
+
+A link that has expired or was already used opens the Forgot password page
+with a clear message and a button to get a new one.
+
 ## Test the whole flow
 
 Use three browser windows (one normal, two private or other browsers), so that

@@ -536,8 +536,11 @@ export default function StationLivePage() {
                 tone={st?.cover_position === 'fault' ? 'bad'
                   : st?.cover_position === 'opening' || st?.cover_position === 'closing' ? 'warn'
                   : st?.cover_position === 'open' ? 'good' : 'normal'} />
-              <Tile label="Drone docked" value={!st ? '—' : st.drone_docked ? 'Yes' : 'No'} icon={<Plane size={10} />}
-                tone={st?.drone_docked ? 'good' : 'normal'} />
+              <Tile label="Pad charger"
+                value={!st ? '—' : st.pad_charging ? 'Charging' : station?.pad_auto_charge === false ? 'Auto off' : 'Off'}
+                icon={<BatteryCharging size={10} />}
+                sub={st?.pad_charge_note ?? undefined}
+                tone={st?.pad_charging ? 'good' : 'normal'} />
               <Tile label="Pumps running" value={!st ? '—' : pumps.length ? String(pumps.length) : 'None'} icon={<Fan size={10} />}
                 sub={pumps.length ? pumps.join(', ') : undefined}
                 tone={pumps.length ? 'good' : 'normal'} />

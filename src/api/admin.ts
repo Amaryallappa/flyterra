@@ -203,6 +203,9 @@ export const adminApi = {
       daily_end_time: d.daily_end_time || '18:00',
       cover_open_time: d.cover_open_time || d.daily_start_time || '06:00',
       area_per_refill: Number(d.area_per_refill) || 10,
+      pad_auto_charge: d.pad_auto_charge ?? true,
+      pad_charge_start_delay_s: d.pad_charge_start_delay_s === undefined || d.pad_charge_start_delay_s === '' ? 10 : Number(d.pad_charge_start_delay_s),
+      pad_charge_stop_before_arm_s: d.pad_charge_stop_before_arm_s === undefined || d.pad_charge_stop_before_arm_s === '' ? 10 : Number(d.pad_charge_stop_before_arm_s),
     }).select().single()
     if (error) {
       console.error('Supabase error creating station:', error)
@@ -237,6 +240,12 @@ export const adminApi = {
     if (d.daily_end_time !== undefined) patch.daily_end_time = d.daily_end_time
     if (d.cover_open_time) patch.cover_open_time = d.cover_open_time
     if (d.area_per_refill !== undefined) patch.area_per_refill = Number(d.area_per_refill)
+    // Charging on the landing pad
+    if (d.pad_auto_charge !== undefined) patch.pad_auto_charge = !!d.pad_auto_charge
+    if (d.pad_charge_start_delay_s !== undefined && d.pad_charge_start_delay_s !== '')
+      patch.pad_charge_start_delay_s = Number(d.pad_charge_start_delay_s)
+    if (d.pad_charge_stop_before_arm_s !== undefined && d.pad_charge_stop_before_arm_s !== '')
+      patch.pad_charge_stop_before_arm_s = Number(d.pad_charge_stop_before_arm_s)
 
     const { error } = await supabase.from('base_stations').update(patch).eq('station_id', id)
     if (error) throw error

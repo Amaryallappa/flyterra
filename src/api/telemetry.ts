@@ -36,6 +36,9 @@ export interface StationState {
   /** Why the covers are where they are, in the station's own words. */
   cover_note: string | null
   drone_docked: boolean
+  /** The landing-pad charger relay (station/pad_charger.py). */
+  pad_charging?: boolean
+  pad_charge_note?: string | null
   charger_status: unknown
   last_error: string | null
   last_heartbeat: string | null
@@ -132,6 +135,7 @@ export interface StationSummary {
   water_capacity_l: number | null
   /** IST "HH:MM" at which the flip covers open every day. */
   cover_open_time: string
+  pad_auto_charge?: boolean
 }
 
 /** Pin the type argument: supabase-js types `.single()` as a union, so a bare
@@ -277,12 +281,12 @@ export function stationPhaseLabel(
 export const telemetryApi = {
   listStations: async (): Promise<StationSummary[]> =>
     unwrap<StationSummary[]>(await supabase.from('base_stations')
-      .select('station_id, station_serial_no, status, last_known_lat, last_known_lng, station_live_video_url, water_capacity_l, cover_open_time')
+      .select('station_id, station_serial_no, status, last_known_lat, last_known_lng, station_live_video_url, water_capacity_l, cover_open_time, pad_auto_charge')
       .order('station_id')) ?? [],
 
   getStation: async (stationId: number): Promise<StationSummary> =>
     unwrap<StationSummary>(await supabase.from('base_stations')
-      .select('station_id, station_serial_no, status, last_known_lat, last_known_lng, station_live_video_url, water_capacity_l, cover_open_time')
+      .select('station_id, station_serial_no, status, last_known_lat, last_known_lng, station_live_video_url, water_capacity_l, cover_open_time, pad_auto_charge')
       .eq('station_id', stationId).single()),
 
   /** One row per station, or null when the station has never checked in. */
