@@ -1,0 +1,93 @@
+# Website checks on every push and pull request.
+#  1. check  – types, lint, unit tests, production build (no secrets needed)
+#  2. e2e    – real browser: public pages, then sign in as farmer / operator /
+#              admin and open every page. Changes no data. Runs only when the
+#              test-account secrets are set (Settings → Secrets → Actions):
+#              VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY,
+#              E2E_FARMER_EMAIL, E2E_FARMER_PASSWORD,
+#              E2E_OPERATOR_EMAIL, E2E_OPERATOR_PASSWORD,
+#              E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD   (test accounts only)
+# Netlify deploys main by itself.
+name: Website CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - name: Type check
+        run: npm run typecheck
+      - name: Lint
+        run: npx eslint src --quiet
+      - name: Unit tests
+        run: npm test
+      - name: Build
+        run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://example.supabase.co' }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || 'build-only' }}
+
+  e2e:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HAS_SECRETS: ${{ secrets.E2E_ADMIN_EMAIL != '' && secrets.VITE_SUPABASE_ANON_KEY != '' }}
+    steps:
+      - name: Skip when test accounts are not set
+        if: env.HAS_SECRETS != 'true'
+        run: echo "::notice::E2E skipped — add the E2E_* and VITE_SUPABASE_* secrets to run it."
+      - uses: actions/checkout@v4
+        if: env.HAS_SECRETS == 'true'
+      - uses: actions/setup-node@v4
+        if: env.HAS_SECRETS == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - if: env.HAS_SECRETS == 'true'
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Build
+        if: env.HAS_SECRETS == 'true'
+        run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+      - name: Browser smoke test
+        if: env.HAS_SECRETS == 'true'
+        # Port 4173 is one of the origins the Edge Functions accept (CORS).
+        run: |
+          npx vite preview --port 4173 --strictPort &
+          for i in $(seq 1 60); do curl -sf http://localhost:4173 >/dev/null && break; sleep 1; done
+          npm run e2e
+        env:
+          E2E_BASE_URL: http://localhost:4173
+          E2E_FARMER_EMAIL: ${{ secrets.E2E_FARMER_EMAIL }}
+          E2E_FARMER_PASSWORD: ${{ secrets.E2E_FARMER_PASSWORD }}
+          E2E_OPERATOR_EMAIL: ${{ secrets.E2E_OPERATOR_EMAIL }}
+          E2E_OPERATOR_PASSWORD: ${{ secrets.E2E_OPERATOR_PASSWORD }}
+          E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
+          E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        if: failure() && env.HAS_SECRETS == 'true'
+        with:
+          name: e2e-screenshots
+          path: e2e-shots/
+          retention-days: 7
