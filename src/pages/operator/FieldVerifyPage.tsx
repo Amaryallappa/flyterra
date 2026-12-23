@@ -290,10 +290,6 @@ function MissionPlanner({
                 </li>
               ))}
             </ul>
-            <p className="text-[10px] text-neutral-500 mt-2">
-              Both checks exist because the missions stored for this customer fail them: spray legs at 100 m with
-              2 m transits, and no DO_SPRAYER (216) anywhere, so the pump never ran.
-            </p>
           </div>
 
           <div className="h-72 rounded-xl overflow-hidden border border-neutral-200">

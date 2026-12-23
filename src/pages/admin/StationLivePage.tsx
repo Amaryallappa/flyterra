@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { MapContainer, Polygon, Polyline, Marker, Popup, useMap } from 'react-leaflet'
+import { DroneCamera } from '@/components/DroneCamera'
 import { SatelliteTiles } from '@/components/SatelliteTiles'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -710,6 +711,11 @@ export default function StationLivePage() {
               Trail: last {trail.length} logged position{trail.length === 1 ? '' : 's'}.
               {!dronePos && ' No GPS position reported yet.'}
             </p>
+            {droneMeta && (
+              <div className="mt-4 h-64">
+                <DroneCamera droneId={droneMeta.drone_id} serial={droneMeta.drone_serial_no} />
+              </div>
+            )}
           </div>
         </div>
       </div>

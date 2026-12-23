@@ -13,7 +13,6 @@ interface Drone {
   station_id: number | null; operation_type: string
   minutes_per_acre: number; active_date: string
   drone_companion_url: string | null
-  drone_live_video_url: string | null
   base_setup_time_mins: number
   max_acres_per_tank: number
   station_refill_time_mins: number
@@ -22,7 +21,7 @@ interface Drone {
 }
 
 const NEW_DRONE = {
-  drone_serial_no: '', active_date: '', station_id: '', drone_companion_url: '', drone_live_video_url: '',
+  drone_serial_no: '', active_date: '', station_id: '', drone_companion_url: '',
   minutes_per_acre: 8, operation_type: 'Spray', base_setup_time_mins: 15,
   max_acres_per_tank: 2.5, station_refill_time_mins: 5, daily_start_time: '06:00', daily_end_time: '18:00',
 }
@@ -68,7 +67,6 @@ export default function DronesPage() {
       else cleaned.station_id = Number(cleaned.station_id)
 
       if (cleaned.drone_companion_url === '') cleaned.drone_companion_url = null
-      if (cleaned.drone_live_video_url === '') cleaned.drone_live_video_url = null
 
       // Coerce numeric fields
       if (cleaned.minutes_per_acre !== undefined) cleaned.minutes_per_acre = Number(cleaned.minutes_per_acre)
@@ -98,7 +96,6 @@ export default function DronesPage() {
       active_date: d.active_date,
       station_id: d.station_id ?? '',
       drone_companion_url: d.drone_companion_url ?? '',
-      drone_live_video_url: d.drone_live_video_url ?? '',
       minutes_per_acre: d.minutes_per_acre,
       operation_type: d.operation_type,
       base_setup_time_mins: d.base_setup_time_mins,
@@ -195,24 +192,13 @@ export default function DronesPage() {
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Companion PC URL
-                  <span className="ml-1 text-xs text-gray-400 font-normal">(Cloudflare Tunnel — for this drone)</span>
+                  Drone computer address
+                  <span className="ml-1 text-xs text-gray-400 font-normal">(optional)</span>
                 </label>
                 <input {...register('drone_companion_url')} className="input"
                   placeholder="https://xxxx.trycloudflare.com" />
                 <p className="text-xs text-gray-400 mt-1">
-                  Paste the Cloudflare Tunnel URL. Video auto-derives from this.
-                </p>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Video URL Override
-                  <span className="ml-1 text-xs text-gray-400 font-normal">(optional — leave blank to auto-derive)</span>
-                </label>
-                <input {...register('drone_live_video_url')} className="input"
-                  placeholder="https://xxxx.trycloudflare.com/custom/stream/index.m3u8" />
-                <p className="text-xs text-gray-400 mt-1">
-                  Only set this if the HLS path differs from the default. Supports HLS, MJPEG, or native video.
+                  Only for the manual control page. The camera and live readings need no address.
                 </p>
               </div>
               {editing && (

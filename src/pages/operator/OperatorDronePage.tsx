@@ -4,7 +4,7 @@ import { MapContainer, Polygon, Polyline, Marker, Popup, useMap } from 'react-le
 import { SatelliteTiles } from '@/components/SatelliteTiles'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import Hls from 'hls.js'
+import { DroneCamera } from '@/components/DroneCamera'
 import { operatorApi } from '@/api/operator'
 import { supabase, supabaseErrorMsg } from '@/api/supabase'
 import { rulesApi } from '@/api/chemicals'
@@ -12,9 +12,9 @@ import { useAuth } from '@/contexts/AuthContext'
 import toast from 'react-hot-toast'
 import {
   Loader2, Monitor, WifiOff, Wifi, AlertTriangle, Plane, Radio, Crosshair,
-  Battery, Droplets, Navigation, Satellite, Gauge, Video, VideoOff, Play, Pause,
+  Battery, Droplets, Navigation, Satellite, Gauge, Play, Pause,
   Home, PlayCircle, OctagonX, Power, ArrowUpFromLine, ArrowDownToLine, SprayCan,
-  MapPin, RefreshCw, ChevronDown, ChevronUp, CheckCircle2, Clock,
+  MapPin, ChevronDown, ChevronUp, CheckCircle2, Clock,
 } from 'lucide-react'
 import { CardListSkeleton, ErrorState, IconButton, Table } from '@/components/ui'
 import { cn } from '@/utils/cn'
@@ -240,92 +240,6 @@ function Meter({
         <div className={`h-full rounded-full transition-all duration-500 ${bar}`}
           style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
       </div>
-    </div>
-  )
-}
-
-// ── Live video ────────────────────────────────────────────────────────────────
-
-function LiveVideo({ url, serial }: { url: string | null; serial: string }) {
-  const videoRef = useRef<HTMLVideoElement | null>(null)
-  const [failed, setFailed] = useState<string | null>(null)
-  const [attempt, setAttempt] = useState(0)
-
-  useEffect(() => {
-    setFailed(null)
-    const video = videoRef.current
-    if (!url || !video) return
-
-    let hls: Hls | null = null
-    const nativeHls = video.canPlayType('application/vnd.apple.mpegurl') !== ''
-
-    if (Hls.isSupported()) {
-      hls = new Hls({ lowLatencyMode: true, liveDurationInfinity: true, manifestLoadingMaxRetry: 1 })
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        // Only a fatal error means the feed is unusable — recoverable ones are
-        // retried by hls.js itself and must not blank the panel.
-        if (!data.fatal) return
-        setFailed(data.details ? String(data.details) : 'stream error')
-        hls?.destroy()
-        hls = null
-      })
-      hls.loadSource(url)
-      hls.attachMedia(video)
-      video.play().catch(() => { /* autoplay blocked — operator can press play */ })
-    } else if (nativeHls) {
-      video.src = url
-      video.play().catch(() => { /* ignore */ })
-    } else {
-      setFailed('this browser cannot play HLS')
-    }
-
-    return () => {
-      hls?.destroy()
-      try { video.removeAttribute('src'); video.load() } catch { /* ignore */ }
-    }
-  }, [url, attempt])
-
-  if (!url) {
-    return (
-      <div className="h-full min-h-[180px] rounded-xl border border-dashed border-neutral-200 bg-neutral-50
-                      flex flex-col items-center justify-center text-center p-4">
-        <VideoOff size={20} className="text-neutral-300" />
-        <p className="text-sm font-medium text-neutral-500 mt-2">No feed configured</p>
-        <p className="text-xs text-neutral-400 mt-1">
-          Set a live video URL for {serial} in Admin → Drones to see the camera here.
-        </p>
-      </div>
-    )
-  }
-
-  let host = ''
-  try { host = new URL(url).host } catch { host = 'configured source' }
-
-  return (
-    <div className="relative h-full min-h-[180px] rounded-xl overflow-hidden bg-neutral-900">
-      <video
-        ref={videoRef}
-        muted
-        playsInline
-        controls
-        className="w-full h-full object-contain bg-neutral-900"
-      />
-      <span className="absolute top-2 left-2 text-[10px] font-medium text-white/80 bg-black/50
-                       px-2 py-0.5 rounded-full flex items-center gap-1">
-        <Video size={10} /> {host}
-      </span>
-      {failed && (
-        <div className="absolute inset-0 bg-neutral-900/90 flex flex-col items-center justify-center text-center p-4">
-          <VideoOff size={20} className="text-neutral-400" />
-          <p className="text-sm font-medium text-neutral-200 mt-2">Feed unavailable</p>
-          <p className="text-xs text-neutral-400 mt-1">The camera stream did not respond ({failed}).</p>
-          <button onClick={() => setAttempt((a) => a + 1)}
-            className="mt-3 text-xs font-medium px-3 py-1.5 rounded-lg bg-white/10 text-white hover:bg-white/20
-                       flex items-center gap-1.5">
-            <RefreshCw size={12} /> Retry
-          </button>
-        </div>
-      )}
     </div>
   )
 }
@@ -1008,7 +922,7 @@ function DroneCockpit({ drone, issuedBy }: { drone: Drone; issuedBy: string | nu
         <div className="card p-3 flex flex-col gap-3">
           <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-widest">Live camera</p>
           <div className="flex-1">
-            <LiveVideo url={drone.drone_live_video_url} serial={drone.drone_serial_no} />
+            <DroneCamera droneId={drone.drone_id} serial={drone.drone_serial_no} />
           </div>
           <div className={cn('space-y-2.5 pt-1', !linkOk && 'grayscale opacity-80')}>
             <Meter

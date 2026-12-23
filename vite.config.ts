@@ -33,7 +33,6 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return
           if (id.includes('leaflet') || id.includes('geoman')) return 'vendor-maps'
-          if (id.includes('hls.js')) return 'vendor-video'
           if (id.includes('@supabase')) return 'vendor-supabase'
           if (id.includes('react-dom') || id.includes('/react/') || id.includes('scheduler')) return 'vendor-react'
           if (id.includes('react-router')) return 'vendor-router'

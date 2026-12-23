@@ -15,7 +15,6 @@ export interface Drone {
   minutes_per_acre?: number
   active_date?: string
   drone_companion_url: string | null
-  drone_live_video_url: string | null
   base_setup_time_mins?: number
   max_acres_per_tank?: number
   station_refill_time_mins?: number
