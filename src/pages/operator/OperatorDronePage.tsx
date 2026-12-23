@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { MapContainer, TileLayer, Polygon, Polyline, Marker, Popup, useMap } from 'react-leaflet'
+import { MapContainer, Polygon, Polyline, Marker, Popup, useMap } from 'react-leaflet'
+import { SatelliteTiles } from '@/components/SatelliteTiles'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import Hls from 'hls.js'
@@ -15,6 +16,9 @@ import {
   Home, PlayCircle, OctagonX, Power, ArrowUpFromLine, ArrowDownToLine, SprayCan,
   MapPin, RefreshCw, ChevronDown, ChevronUp, CheckCircle2, Clock,
 } from 'lucide-react'
+import { CardListSkeleton, ErrorState, IconButton, Table } from '@/components/ui'
+import { cn } from '@/utils/cn'
+import { formatTimeIST } from '@/utils/format'
 import DroneDetailPanel, { buildGcsUrl, type Drone } from '@/components/DroneDetailPanel'
 
 // ── Tuning ────────────────────────────────────────────────────────────────────
@@ -131,7 +135,7 @@ function statusBadge(s: string) {
     s === 'Active'      ? 'badge-green' :
     s === 'In_Use'      ? 'badge-blue'  :
     s === 'Maintenance' ? 'badge-yellow': 'badge-red'
-  return <span className={cls}>{s}</span>
+  return <span className={cls}>{s.replace('_', ' ')}</span>
 }
 
 function commandBadge(s: CommandState) {
@@ -657,8 +661,8 @@ function CommandConsole({
                     </p>
                   )}
                   <p className="text-[10px] text-neutral-400 mt-0.5">
-                    {new Date(c.issued_at).toLocaleTimeString('en-GB')}
-                    {c.completed_at && ` → ${new Date(c.completed_at).toLocaleTimeString('en-GB')}`}
+                    {formatTimeIST(c.issued_at, { seconds: true, suffix: !c.completed_at })}
+                    {c.completed_at && ` → ${formatTimeIST(c.completed_at, { seconds: true })}`}
                   </p>
                 </div>
               )
@@ -810,8 +814,9 @@ function DroneCockpit({ drone, issuedBy }: { drone: Drone; issuedBy: string | nu
 
   const blockedReason =
     !st ? 'No telemetry row exists for this drone yet, so there is nothing listening for commands.'
+    : stale ? (heartbeatAge == null ? 'This drone has never sent a heartbeat, so commands are switched off.'
+      : `We last heard from this drone ${ageText(heartbeatAge)}, so commands are switched off until it is live again.`)
     : !online ? `${drone.drone_serial_no} is reporting offline. Bring the companion link up before commanding it.`
-    : stale ? `Last heartbeat was ${heartbeatAge == null ? 'never received' : ageText(heartbeatAge)} — the link is stale, so what you see on this screen may not be what the aircraft is doing.`
     : null
 
   const heading = num(st?.heading_deg) ?? 0
@@ -864,15 +869,24 @@ function DroneCockpit({ drone, issuedBy }: { drone: Drone; issuedBy: string | nu
             <Plane size={16} className="text-neutral-500" />
             <span className="font-bold text-neutral-900">{drone.drone_serial_no}</span>
             {statusBadge(drone.status)}
-            {online
-              ? <span className="badge-green"><Wifi size={10} className="mr-1" /> Online</span>
+            {!st || heartbeatAge == null
+              ? <span className="badge-gray"><WifiOff size={10} className="mr-1" /> Never reported</span>
+              : stale
+              ? <span className="badge-yellow"><WifiOff size={10} className="mr-1" /> Not live</span>
+              : online
+              ? <span className="badge-green"><Wifi size={10} className="mr-1" /> Live</span>
               : <span className="badge-red"><WifiOff size={10} className="mr-1" /> Offline</span>}
-            {st?.armed
-              ? <span className="badge-red">ARMED</span>
-              : <span className="badge-gray">Disarmed</span>}
-            {st?.spraying && <span className="badge-blue">Spraying</span>}
-            {st?.flight_mode && <span className="badge-gray">{st.flight_mode}</span>}
-            {st?.phase && <span className="badge-blue">{st.phase}</span>}
+            {st && (
+              <span className={cn('flex flex-wrap items-center gap-2.5', !linkOk && 'grayscale opacity-80')}>
+                {!linkOk && <span className="text-xs text-neutral-600">Last known:</span>}
+                {st.armed
+                  ? <span className="badge-red">ARMED</span>
+                  : <span className="badge-gray">Disarmed</span>}
+                {st.flight_mode && <span className="badge-gray">{st.flight_mode}</span>}
+                {st.phase && <span className="badge-blue">{st.phase.replace(/_/g, ' ')}</span>}
+                {st.spraying && !/spray/i.test(st.phase ?? '') && <span className="badge-blue">Spraying</span>}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <label className="flex items-center gap-1.5 text-xs text-neutral-500 cursor-pointer select-none">
@@ -909,10 +923,11 @@ function DroneCockpit({ drone, issuedBy }: { drone: Drone; issuedBy: string | nu
                           flex items-start gap-2">
             <AlertTriangle size={16} className="mt-0.5 flex-shrink-0" />
             <span>
-              <strong>Stale link — this screen is not live.</strong>{' '}
-              Last heartbeat {heartbeatAge == null ? 'never received' : ageText(heartbeatAge)}
-              {heartbeatAge != null && ` (${(heartbeatAge / 1000).toFixed(0)}s, threshold ${STALE_LINK_MS / 1000}s)`}.
-              The numbers below are the last values reported, not what the aircraft is doing now.
+              <strong>
+                {heartbeatAge == null ? 'Not live. This drone has never sent a heartbeat.'
+                  : `Not live. We last heard from this drone ${ageText(heartbeatAge)}.`}
+              </strong>{' '}
+              The greyed readings below are the last ones it sent, not what the aircraft is doing now.
             </span>
           </div>
         )}
@@ -921,7 +936,7 @@ function DroneCockpit({ drone, issuedBy }: { drone: Drone; issuedBy: string | nu
           <p className="mt-2 text-[11px] text-neutral-400 flex items-center gap-1.5">
             <Clock size={11} /> Heartbeat {heartbeatAge != null ? ageText(heartbeatAge) : '—'} ·
             telemetry polled every {TELEMETRY_POLL_MS / 1000}s · row updated{' '}
-            {st.updated_at ? new Date(st.updated_at).toLocaleTimeString('en-GB') : '—'}
+            {formatTimeIST(st.updated_at, { seconds: true })}
           </p>
         )}
       </div>
@@ -931,7 +946,7 @@ function DroneCockpit({ drone, issuedBy }: { drone: Drone; issuedBy: string | nu
         <div className="lg:col-span-2 card p-0 overflow-hidden">
           <div className="h-[380px] relative">
             <MapContainer center={center} zoom={16} style={{ height: '100%', width: '100%' }} zoomControl={false}>
-              <TileLayer url="https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}" attribution="Google Satellite" />
+              <SatelliteTiles />
 
               {fieldPolys.map((f, i) => (
                 <Polygon key={i} positions={f.coords} color="#22c55e" weight={2} fillOpacity={0.12}>
@@ -995,7 +1010,7 @@ function DroneCockpit({ drone, issuedBy }: { drone: Drone; issuedBy: string | nu
           <div className="flex-1">
             <LiveVideo url={drone.drone_live_video_url} serial={drone.drone_serial_no} />
           </div>
-          <div className="space-y-2.5 pt-1">
+          <div className={cn('space-y-2.5 pt-1', !linkOk && 'grayscale opacity-80')}>
             <Meter
               label="Battery"
               pct={battPct ?? 0}
@@ -1026,12 +1041,9 @@ function DroneCockpit({ drone, issuedBy }: { drone: Drone; issuedBy: string | nu
       <div className="grid lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 card">
           <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-widest mb-3">
-            Telemetry
-            <span className="ml-2 font-normal normal-case tracking-normal text-neutral-300">
-              from drone_state
-            </span>
+            {!linkOk && st ? 'Last known readings' : 'Telemetry'}
           </p>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className={cn('grid grid-cols-2 sm:grid-cols-4 gap-2', !linkOk && 'grayscale opacity-80')}>
             <Tile label="Mode" value={st?.flight_mode ?? '—'} icon={<Radio size={10} />} />
             <Tile label="Phase" value={st?.phase ?? '—'} />
             <Tile label="Armed" value={st?.armed ? 'ARMED' : st ? 'Disarmed' : '—'}
@@ -1062,7 +1074,7 @@ function DroneCockpit({ drone, issuedBy }: { drone: Drone; issuedBy: string | nu
             <Tile label="Operation" value={st?.operation_id != null ? `#${st.operation_id}` : '—'} />
             <Tile label="Heartbeat" value={heartbeatAge != null ? ageText(heartbeatAge) : '—'}
               tone={stale ? 'bad' : 'good'}
-              sub={st?.last_heartbeat ? new Date(st.last_heartbeat).toLocaleTimeString('en-GB') : 'never'} />
+              sub={st?.last_heartbeat ? formatTimeIST(st.last_heartbeat, { seconds: true }) : 'never'} />
           </div>
 
           <button onClick={() => setShowRawLog((v) => !v)}
@@ -1123,19 +1135,14 @@ export default function OperatorDronePage() {
 
   if (isLoading) {
     return (
-      <div className="flex justify-center py-20">
-        <Loader2 size={24} className="animate-spin text-brand-500" />
-      </div>
+      <CardListSkeleton />
     )
   }
 
   if (isError) {
     return (
-      <div className="card text-center py-12">
-        <AlertTriangle size={22} className="text-rose-500 mx-auto" />
-        <p className="font-medium text-neutral-800 mt-2">Could not load your drones</p>
-        <p className="text-sm text-neutral-500 mt-1">{supabaseErrorMsg(error, 'Please try again.')}</p>
-        <button onClick={() => refetch()} className="btn-secondary mt-4 text-sm">Retry</button>
+      <div className="card">
+        <ErrorState title="We could not load your drones" error={error} onRetry={() => refetch()} />
       </div>
     )
   }
@@ -1144,7 +1151,7 @@ export default function OperatorDronePage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-900">
-          My Drones ({drones.length})
+          {stationId ? 'My Drones' : 'Drones'} ({drones.length})
         </h1>
         {stationId && (
           <span className="text-sm text-gray-400">Station #{stationId}</span>
@@ -1153,48 +1160,43 @@ export default function OperatorDronePage() {
 
       {drones.length === 0 ? (
         <div className="bg-white rounded-xl border border-gray-100 p-12 text-center text-gray-400">
-          <p className="font-medium">No drones assigned to your station</p>
-          <p className="text-sm mt-1">Contact admin to assign drones to station #{stationId ?? '–'}</p>
+          <p className="font-medium">{stationId ? 'No drones assigned to your station' : 'No drones yet'}</p>
+          <p className="text-sm mt-1">An admin can add one under Admin, Drones.</p>
         </div>
       ) : (
         <>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm bg-white rounded-xl border border-gray-100 overflow-hidden">
-              <thead className="bg-gray-50 text-gray-500">
+          {/* Three short columns: they fit a phone, so there is no separate card view. */}
+          <Table>
+            <Table.Root>
+              <Table.Head>
                 <tr>
-                  {['ID', 'Serial No', 'Type', 'Status', ''].map((h) => (
-                    <th key={h} className="px-4 py-3 text-left font-medium text-xs uppercase">{h}</th>
-                  ))}
+                  <Table.HeaderCell>Serial No</Table.HeaderCell>
+                  <Table.HeaderCell className="hidden sm:table-cell">Type</Table.HeaderCell>
+                  <Table.HeaderCell>Status</Table.HeaderCell>
+                  <Table.HeaderCell><span className="sr-only">Actions</span></Table.HeaderCell>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
+              </Table.Head>
+              <Table.Body>
                 {drones.map((d) => (
-                  <tr
+                  <Table.Row
                     key={d.drone_id}
-                    className={`hover:bg-gray-50 cursor-pointer ${selectedId === d.drone_id ? 'bg-blue-50' : ''}`}
-                    onClick={(e) => {
-                      if ((e.target as HTMLElement).closest('button')) return
-                      setSelectedId((prev) => (prev === d.drone_id ? null : d.drone_id))
-                    }}
+                    className={cn('cursor-pointer', selectedId === d.drone_id && 'bg-blue-50 hover:bg-blue-50')}
+                    onClick={() => setSelectedId((prev) => (prev === d.drone_id ? null : d.drone_id))}
                   >
-                    <td className="px-4 py-3 font-mono text-gray-500">#{d.drone_id}</td>
-                    <td className="px-4 py-3 font-medium">{d.drone_serial_no}</td>
-                    <td className="px-4 py-3 text-gray-500">{d.operation_type}</td>
-                    <td className="px-4 py-3">{statusBadge(d.status)}</td>
-                    <td className="px-4 py-3">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); window.open(buildGcsUrl(d), '_blank') }}
-                        className="text-gray-400 hover:text-purple-600 p-1"
-                        title="Open Ground Control Station"
-                      >
-                        <Monitor size={14} />
-                      </button>
-                    </td>
-                  </tr>
+                    <Table.Cell>
+                      <button className="font-medium" aria-expanded={selectedId === d.drone_id}>{d.drone_serial_no}</button>
+                    </Table.Cell>
+                    <Table.Cell className="hidden sm:table-cell text-neutral-600">{d.operation_type}</Table.Cell>
+                    <Table.Cell>{statusBadge(d.status)}</Table.Cell>
+                    <Table.Cell className="text-right">
+                      <IconButton icon={Monitor} label={`Open the control station for ${d.drone_serial_no}`}
+                        onClick={(e: React.MouseEvent) => { e.stopPropagation(); window.open(buildGcsUrl(d), '_blank') }} />
+                    </Table.Cell>
+                  </Table.Row>
                 ))}
-              </tbody>
-            </table>
-          </div>
+              </Table.Body>
+            </Table.Root>
+          </Table>
 
           {selectedDrone ? (
             <DroneCockpit

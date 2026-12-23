@@ -71,6 +71,14 @@ function notesWithReason(notes: string | null, reason: string): string {
   return receipt ? JSON.stringify({ ...receipt, reason }) : reason
 }
 
+export interface PaymentStatus {
+  configured: boolean
+  source: 'secrets' | 'test_fallback' | null
+  mode: 'live' | 'test' | 'unknown' | null
+  webhook_configured: boolean
+  payments_needing_attention: number
+}
+
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 
 /** Asks how many rows there are, without downloading them. */
@@ -595,31 +603,6 @@ export const adminApi = {
 
   // ── Settings ──────────────────────────────────────────────────────────────
 
-  getRazorpaySettings: async (): Promise<{ key_id: string; key_id_set: boolean; key_secret_set: boolean; updated_at: string | null }> => {
-    const { data, error } = await supabase
-      .from('system_settings')
-      .select('key, value')
-      .in('key', ['razorpay_key_id', 'razorpay_key_secret'])
-    if (error) throw error
-    const map: Record<string, string> = {}
-    ;(data ?? []).forEach((row) => { map[row.key] = row.value })
-    return {
-      key_id: map['razorpay_key_id'] ?? '',
-      key_id_set: !!map['razorpay_key_id'],
-      key_secret_set: !!map['razorpay_key_secret'],
-      updated_at: null,
-    }
-  },
-
-  updateRazorpaySettings: async (d: { key_id?: string; key_secret?: string }) => {
-    const { data: { user } } = await supabase.auth.getUser()
-    const updates: Promise<any>[] = []
-    if (d.key_id !== undefined) {
-      updates.push((supabase.from('system_settings').update({ value: d.key_id, updated_by: user?.id }).eq('key', 'razorpay_key_id') as any))
-    }
-    if (d.key_secret !== undefined) {
-      updates.push((supabase.from('system_settings').update({ value: d.key_secret, updated_by: user?.id }).eq('key', 'razorpay_key_secret') as any))
-    }
-    await Promise.all(updates)
-  },
+  /** Are the Razorpay secrets in place on the server? Their values are never sent. */
+  getPaymentStatus: (): Promise<PaymentStatus> => authPost('admin-assets', { action: 'payment_status' }),
 }

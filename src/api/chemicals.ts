@@ -122,6 +122,7 @@ export interface PricingRules {
   travel_charge_per_km: number
   gst_percent: number
   is_active: boolean
+  updated_at: string
 }
 
 /** A chemical's density is only trustworthy once someone has checked it
@@ -206,12 +207,9 @@ export const rulesApi = {
   },
   async getPricing(): Promise<PricingRules | null> {
     const rows = unwrap<PricingRules[]>(await supabase.from('pricing_rules').select('*')
-      .eq('scope', 'global').limit(1))
+      .eq('scope', 'global').eq('is_active', true)
+      .order('effective_from', { ascending: false }).limit(1))
     return rows?.[0] ?? null
-  },
-  async savePricing(id: number, patch: Partial<PricingRules>): Promise<PricingRules> {
-    return unwrap<PricingRules>(await supabase.from('pricing_rules').update(patch)
-      .eq('pricing_id', id).select().single())
   },
 }
 
@@ -234,6 +232,14 @@ export interface Quote {
   total_acres: number
   billable_acres: number
   price_per_acre: number
+  /** Billable acres x price per acre, before the minimum charge. */
+  area_cost: number
+  min_charge: number
+  /** True when `service_cost` is the minimum charge, not `area_cost`. */
+  min_charge_applied: boolean
+  min_billable_acres: number
+  /** True when the job is smaller than `min_billable_acres` and billed as that. */
+  min_acres_applied: boolean
   service_cost: number
   chemical_cost: number
   chemical_lines: QuoteLine[]
@@ -241,6 +247,8 @@ export interface Quote {
   gst_percent: number
   gst_amount: number
   total_cost: number
+  /** `total_cost` in paise. This is exactly what the farmer is charged. */
+  total_paise: number
   spray_volume_litres: number
   tank_capacity_litres: number
   tankfuls_needed: number
@@ -260,22 +268,4 @@ export async function quoteSprayJob(
   })
   if (error) throw error
   return data as Quote
-}
-
-export async function saveBookingChemicals(
-  bookingId: number,
-  lines: QuoteLine[],
-): Promise<void> {
-  if (!lines.length) return
-  const rows = lines.map((l, i) => ({
-    booking_id: bookingId,
-    chemical_id: l.chemical_id,
-    ml_per_acre: l.ml_per_acre,
-    total_ml_required: l.total_ml,
-    price_per_litre: l.price_per_litre,
-    line_cost: l.line_cost,
-    sort_order: i + 1,
-  }))
-  const { error } = await supabase.from('booking_chemicals').insert(rows)
-  if (error) throw error
 }

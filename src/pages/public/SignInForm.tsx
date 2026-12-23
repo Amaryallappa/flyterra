@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -104,6 +104,13 @@ export function SignInForm({
           </button>
         }
       />
+
+      <div className="-mt-2 text-right">
+        <Link to={`/forgot-password?from=${role.toLowerCase()}`}
+          className="text-sm text-neutral-600 hover:text-neutral-900 hover:underline rounded">
+          Forgot password?
+        </Link>
+      </div>
 
       <Button type="submit" fullWidth size="lg" loading={isSubmitting} loadingText="Signing in…">
         {submitLabel}

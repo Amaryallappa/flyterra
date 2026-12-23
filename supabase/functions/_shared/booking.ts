@@ -5,7 +5,6 @@ export type OpParams = {
   minutes_per_acre: number
   station_refill_time_mins: number
   base_setup_time_mins: number
-  price_per_acre: number
   daily_start_time: string
   daily_end_time: string
   area_per_refill: number
@@ -18,7 +17,6 @@ export function opParams(station: any, drone: any): OpParams {
     minutes_per_acre: Number(pick('minutes_per_acre')),
     station_refill_time_mins: Number(pick('station_refill_time_mins')),
     base_setup_time_mins: Number(pick('base_setup_time_mins')),
-    price_per_acre: Number(pick('price_per_acre')),
     daily_start_time: String(pick('daily_start_time')),
     daily_end_time: String(pick('daily_end_time')),
     area_per_refill: Number(pick('area_per_refill') ?? 10) || 10,

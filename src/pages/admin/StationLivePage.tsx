@@ -10,7 +10,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { MapContainer, TileLayer, Polygon, Polyline, Marker, Popup, useMap } from 'react-leaflet'
+import { MapContainer, Polygon, Polyline, Marker, Popup, useMap } from 'react-leaflet'
+import { SatelliteTiles } from '@/components/SatelliteTiles'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import {
@@ -26,7 +27,9 @@ import {
   type StationState, type DroneStateRow, type OperationLive, type FlightPoint,
 } from '@/api/telemetry'
 import { rulesApi, type StationTank, type DispenseLog } from '@/api/chemicals'
-import { supabaseErrorMsg } from '@/api/supabase'
+import { CardListSkeleton, ErrorState, Table } from '@/components/ui'
+import { cn } from '@/utils/cn'
+import { formatTimeIST } from '@/utils/format'
 
 const DEFAULT_CENTER: [number, number] = [20.5937, 78.9629]
 const TRAIL_MAX = 400
@@ -48,6 +51,10 @@ function toLatLng(c: RawCoord): [number, number] {
 }
 
 /* ---------------------------------------------------------------- bits */
+
+/** Readings that are not live lose their colour, so an old green or red number
+ *  cannot be taken for what is happening now. */
+const lastKnown = (stale: boolean) => (stale ? 'grayscale opacity-80' : '')
 
 function Tile({ label, value, sub, icon, tone = 'normal' }: {
   label: string; value: string; sub?: string; icon?: React.ReactNode
@@ -168,7 +175,7 @@ function Handshake({ op }: { op: OperationLive }) {
     {
       title: op.station_ready ? 'Station ready — mix loaded' : 'Mixing the next load',
       detail: op.station_ready
-        ? `Ready since ${op.station_ready_at ? new Date(op.station_ready_at).toLocaleTimeString() : '—'}${op.load_area_acres ? ` · load covers ${fmt(op.load_area_acres, 2, ' ac')}` : ''}`
+        ? `Ready since ${formatTimeIST(op.station_ready_at)}${op.load_area_acres ? ` · load covers ${fmt(op.load_area_acres, 2, ' ac')}` : ''}`
         : 'Water and cartridge doses still going in.',
       tone: op.station_fault ? 'fault' : op.station_ready ? 'done' : 'active',
     },
@@ -212,6 +219,23 @@ function verdictBadge(v: DispenseLog['verdict']) {
   return <span className="badge-green">Verified</span>
 }
 
+function doseName(d: DispenseLog): string {
+  const name = d.chemicals?.chemical_name ?? (d.kind === 'Water' ? 'Water' : d.kind === 'Flush_Water' ? 'Flush water' : '—')
+  return d.station_tanks?.tank_index != null ? `${name} · cartridge ${d.station_tanks.tank_index}` : name
+}
+
+function deviationText(d: DispenseLog): string {
+  const dev = num(d.deviation_percent)
+  return dev == null ? '—' : `${dev > 0 ? '+' : ''}${dev.toFixed(2)}%`
+}
+
+function deviationTone(d: DispenseLog): string {
+  const dev = num(d.deviation_percent)
+  return dev == null ? 'text-neutral-400'
+    : Math.abs(dev) > Number(d.hard_limit_percent) ? 'text-rose-700'
+    : Math.abs(dev) > Number(d.tolerance_percent) ? 'text-amber-600' : 'text-emerald-700'
+}
+
 /* ============================================================== page */
 
 export default function StationLivePage() {
@@ -252,7 +276,10 @@ export default function StationLivePage() {
   const rulesQ = useQuery({ queryKey: ['drone-rules'], queryFn: rulesApi.get, staleTime: 5 * 60_000 })
 
   /* ------------------------------- live mirrors fed by Realtime ------- */
-  const [st, setSt] = useState<StationState | null>(null)
+  const [stRow, setSt] = useState<StationState | null>(null)
+  // A row without a heartbeat was created with the station and still holds its
+  // starting values ("Idle", a full reservoir). Nothing measured those.
+  const st = stRow?.last_heartbeat ? stRow : null
   const [tanks, setTanks] = useState<StationTank[]>([])
   const [op, setOp] = useState<OperationLive | null>(null)
   const [doses, setDoses] = useState<DispenseLog[]>([])
@@ -384,18 +411,19 @@ export default function StationLivePage() {
     return <div className="card text-rose-600">That is not a station id.</div>
   }
   if (stationQ.isLoading) {
-    return <div className="flex justify-center py-16"><Loader2 className="animate-spin text-neutral-400" size={26} /></div>
+    return <CardListSkeleton />
   }
   if (stationQ.isError) {
     return (
-      <div className="card border-rose-200 bg-rose-50 text-rose-700">
-        <p className="font-semibold">Could not load this station.</p>
-        <p className="text-sm mt-1">{supabaseErrorMsg(stationQ.error)}</p>
+      <div className="card">
+        <ErrorState title="We could not load this station" error={stationQ.error} onRetry={() => stationQ.refetch()} />
       </div>
     )
   }
 
   const station = stationQ.data
+  const neverReported = stationHbAge == null
+  const droneNeverReported = droneHbAge == null
   const waterL = num(st?.water_level_l)
   const waterPct = waterCapacity && waterL != null ? (waterL / waterCapacity) * 100 : 0
   const coverText = !st?.cover_position ? 'Not reported'
@@ -409,7 +437,7 @@ export default function StationLivePage() {
     <div className="space-y-5">
       {/* ─ header ─ */}
       <div className="flex flex-wrap items-center gap-3">
-        <Link to="/admin/stations" className="text-neutral-400 hover:text-neutral-700 p-1.5 rounded-lg hover:bg-neutral-100">
+        <Link to="/admin/stations" aria-label="Back to stations" className="text-neutral-400 hover:text-neutral-700 p-1.5 rounded-lg hover:bg-neutral-100">
           <ArrowLeft size={18} />
         </Link>
         <div className="min-w-0">
@@ -419,9 +447,10 @@ export default function StationLivePage() {
             <span className={station?.status === 'Active' ? 'badge-green' : station?.status === 'Maintenance' ? 'badge-yellow' : 'badge-red'}>
               {station?.status}
             </span>
-            {st?.online
-              ? <span className="badge-blue flex items-center gap-1"><Wifi size={10} /> Reporting</span>
-              : <span className="badge-gray flex items-center gap-1"><WifiOff size={10} /> Offline</span>}
+            {neverReported ? <span className="badge-gray flex items-center gap-1"><WifiOff size={10} /> Never reported</span>
+              : stationStale ? <span className="badge-yellow flex items-center gap-1"><WifiOff size={10} /> Not live</span>
+              : st?.online ? <span className="badge-green flex items-center gap-1"><Wifi size={10} /> Live</span>
+              : <span className="badge-red flex items-center gap-1"><WifiOff size={10} /> Offline</span>}
           </h1>
           <p className="text-sm text-neutral-500 mt-0.5">
             Live console · {events} realtime update{events === 1 ? '' : 's'} received this session
@@ -430,14 +459,31 @@ export default function StationLivePage() {
       </div>
 
       {/* ─ staleness, loudly ─ */}
-      {stationStale ? (
+      {stateQ.isError ? (
+        <div className="card">
+          <ErrorState compact title="We could not read this station's state" error={stateQ.error} onRetry={() => stateQ.refetch()} />
+        </div>
+      ) : stateQ.isLoading ? null : neverReported ? (
+        <div data-testid="station-never" className="flex items-start gap-2 bg-neutral-100 border border-neutral-200 text-neutral-700 rounded-xl px-4 py-3">
+          <WifiOff size={17} className="mt-0.5 shrink-0" />
+          <span className="text-sm">
+            <strong>This station has never reported.</strong>{' '}
+            Its readings appear here by themselves once the station is switched on and connected.
+          </span>
+        </div>
+      ) : stationStale ? (
         <div data-testid="station-stale" className="flex items-start gap-2 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-4 py-3">
           <AlertTriangle size={17} className="mt-0.5 shrink-0" />
           <span className="text-sm">
-            <strong>Stale link — this screen is not live.</strong>{' '}
-            Station heartbeat {stationHbAge == null ? 'never received' : ageText(stationHbAge)}
-            {stationHbAge != null && ` (${(stationHbAge / 1000).toFixed(0)}s, threshold ${STALE_HEARTBEAT_MS / 1000}s)`}.
-            Everything below is the last value the station reported, not what it is doing now.
+            <strong>Not live. We last heard from this station {ageText(stationHbAge)}.</strong>{' '}
+            The greyed readings below are the last ones it sent, not what it is doing now.
+          </span>
+        </div>
+      ) : !st?.online ? (
+        <div data-testid="station-offline" className="flex items-start gap-2 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl px-4 py-3">
+          <WifiOff size={17} className="mt-0.5 shrink-0" />
+          <span className="text-sm">
+            <strong>This station reports that it is offline.</strong> The greyed readings below are the last ones it sent.
           </span>
         </div>
       ) : (
@@ -457,17 +503,22 @@ export default function StationLivePage() {
         {/* ══════════════════ station ══════════════════ */}
         <div className="space-y-5">
           <div className="card">
-            <p className="text-[11px] font-bold uppercase tracking-wide text-neutral-400">Station is doing</p>
-            <p data-testid="phase-title" className="text-2xl font-bold text-neutral-900 mt-1 leading-tight">{phase.title}</p>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-neutral-400">
+              {neverReported || !stationStale ? 'Station is doing' : 'Last reported activity'}
+            </p>
+            <p data-testid="phase-title" className={cn('text-2xl font-bold mt-1 leading-tight',
+              stationStale ? 'text-neutral-500' : 'text-neutral-900')}>{phase.title}</p>
             {phase.detail && <p className="text-sm text-neutral-500 mt-1">{phase.detail}</p>}
 
-            <div className="mt-4 space-y-3">
+            <div className={cn('mt-4', lastKnown(stationStale || !st?.online))}>
               <Meter label="Station water reservoir" pct={waterPct}
                 text={waterCapacity && waterL != null
                   ? `${waterL.toFixed(1)} / ${waterCapacity.toFixed(1)} L`
                   : waterL != null ? `${waterL.toFixed(1)} L` : '—'}
                 tone={waterL == null ? 'unknown' : waterPct < 10 ? 'bad' : waterPct < 30 ? 'warn' : 'good'} />
-              {/* The other vessel: what the aircraft is actually carrying. */}
+            </div>
+            {/* The other vessel: what the aircraft is actually carrying. */}
+            <div className={cn('mt-3', lastKnown(droneStale || !drone?.online))}>
               <Meter label="Drone spray tank" pct={droneTankPct}
                 text={droneTankL != null
                   ? `${droneTankL.toFixed(1)}${droneTankCapacity ? ` / ${droneTankCapacity.toFixed(1)}` : ''} L`
@@ -476,14 +527,16 @@ export default function StationLivePage() {
                   : droneTankPct < 8 ? 'bad' : droneTankPct < 25 ? 'warn' : 'good'} />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4">
+            <div className={cn('grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4', lastKnown(stationStale || !st?.online))}>
               <Tile label="Covers" value={coverText}
                 icon={st?.roof_open ? <DoorOpen size={10} /> : <DoorClosed size={10} />}
-                sub={station?.cover_open_time ? `Opens daily at ${station.cover_open_time}` : undefined}
-                tone={st?.cover_position === 'fault' ? 'bad' : st?.roof_open ? 'good' : 'normal'} />
-              <Tile label="Drone docked" value={st?.drone_docked ? 'Yes' : 'No'} icon={<Plane size={10} />}
+                sub={station?.cover_open_time ? `Opens daily at ${station.cover_open_time.slice(0, 5)} IST` : undefined}
+                tone={st?.cover_position === 'fault' ? 'bad'
+                  : st?.cover_position === 'opening' || st?.cover_position === 'closing' ? 'warn'
+                  : st?.cover_position === 'open' ? 'good' : 'normal'} />
+              <Tile label="Drone docked" value={!st ? '—' : st.drone_docked ? 'Yes' : 'No'} icon={<Plane size={10} />}
                 tone={st?.drone_docked ? 'good' : 'normal'} />
-              <Tile label="Pumps running" value={pumps.length ? String(pumps.length) : 'None'} icon={<Fan size={10} />}
+              <Tile label="Pumps running" value={!st ? '—' : pumps.length ? String(pumps.length) : 'None'} icon={<Fan size={10} />}
                 sub={pumps.length ? pumps.join(', ') : undefined}
                 tone={pumps.length ? 'good' : 'normal'} />
               <Tile label="Booking" value={st?.booking_id ? `#${st.booking_id}` : '—'} icon={<Activity size={10} />}
@@ -492,13 +545,13 @@ export default function StationLivePage() {
             {st?.cover_note && <p className="text-xs text-neutral-500 mt-3">Covers: {st.cover_note}</p>}
 
             {pumps.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-1.5">
+              <div className={cn('mt-3 flex flex-wrap gap-1.5', lastKnown(stationStale || !st?.online))}>
                 {pumps.map((p) => {
                   const idx = pumpCartridgeIndex(p)
                   const chem = idx == null ? null : tanks.find((t) => t.tank_index === idx)?.chemicals?.chemical_name
                   return (
                     <span key={p} className="badge-blue flex items-center gap-1">
-                      <Fan size={10} className="animate-spin" style={{ animationDuration: '2s' }} />
+                      <Fan size={10} className={stationStale ? '' : 'animate-spin'} style={{ animationDuration: '2s' }} />
                       {p}{chem ? ` — ${chem}` : ''}
                     </span>
                   )
@@ -596,21 +649,25 @@ export default function StationLivePage() {
               </p>
             ) : (
               <>
-                {droneStale && (
+                {droneStateQ.isSuccess && droneNeverReported ? (
+                  <p className="mt-3 text-xs bg-neutral-100 border border-neutral-200 text-neutral-700 rounded-xl px-3 py-2">
+                    <strong>This drone has never reported.</strong> Its readings appear here once it is switched on.
+                  </p>
+                ) : (droneStale || !drone?.online) && !droneStateQ.isLoading && (
                   <div className="mt-3 flex items-start gap-2 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-3 py-2">
                     <AlertTriangle size={15} className="mt-0.5 shrink-0" />
                     <span className="text-xs">
-                      <strong>Drone link stale.</strong> Heartbeat {droneHbAge == null ? 'never received' : ageText(droneHbAge)}.
-                      These are last-reported values, not live flight data.
+                      <strong>{droneStale ? `Not live. We last heard from this drone ${ageText(droneHbAge)}.` : 'This drone reports that it is offline.'}</strong>{' '}
+                      The greyed readings are the last ones it sent.
                     </span>
                   </div>
                 )}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
+                <div className={cn('grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3', lastKnown(droneStale || !drone?.online))}>
                   <Tile label="Phase" value={drone?.phase ?? '—'} tone="normal" />
-                  <Tile label="Armed" value={drone?.armed ? 'ARMED' : 'Disarmed'}
+                  <Tile label="Armed" value={!drone ? '—' : drone.armed ? 'ARMED' : 'Disarmed'}
                     tone={drone?.armed ? 'warn' : 'normal'} />
                   <Tile label="Mode" value={drone?.flight_mode ?? '—'} />
-                  <Tile label="Spraying" value={drone?.spraying ? 'ON' : 'off'} icon={<SprayCan size={10} />}
+                  <Tile label="Spraying" value={!drone ? '—' : drone.spraying ? 'On' : 'Off'} icon={<SprayCan size={10} />}
                     tone={drone?.spraying ? 'good' : 'normal'} />
                   <Tile label="Battery" value={fmt(drone?.battery_pct, 0, '%')}
                     sub={drone?.battery_v != null ? `${Number(drone.battery_v).toFixed(1)} V` : undefined}
@@ -627,7 +684,7 @@ export default function StationLivePage() {
 
             <div className="h-72 mt-4 rounded-xl overflow-hidden border border-neutral-200">
               <MapContainer center={center} zoom={16} style={{ height: '100%', width: '100%' }} zoomControl={false}>
-                <TileLayer url="https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}" attribution="Google Satellite" />
+                <SatelliteTiles />
                 {boundary.length > 2 && (
                   <Polygon positions={boundary} pathOptions={{ color: '#22c55e', weight: 2, fillOpacity: 0.12 }}>
                     <Popup>{op?.fields?.field_name ?? 'Field'}</Popup>
@@ -650,7 +707,7 @@ export default function StationLivePage() {
               </MapContainer>
             </div>
             <p className="text-[10px] text-neutral-400 mt-1.5">
-              Trail: last {trail.length} logged position{trail.length === 1 ? '' : 's'} from drone_flight_logs.
+              Trail: last {trail.length} logged position{trail.length === 1 ? '' : 's'}.
               {!dronePos && ' No GPS position reported yet.'}
             </p>
           </div>
@@ -698,7 +755,7 @@ export default function StationLivePage() {
             <p className="text-[11px] font-bold uppercase tracking-wide text-neutral-400 mt-6 mb-2">
               Station ↔ drone refill handshake
             </p>
-            <Handshake op={op} />
+            <div className={lastKnown(stationStale || !st?.online)}><Handshake op={op} /></div>
             <p className="text-[10px] text-neutral-400 mt-2">
               Operation row last written {ageText(ageMs(op.updated_at, now))}.
             </p>
@@ -721,56 +778,55 @@ export default function StationLivePage() {
             No dose has been recorded for this station yet. Every chemical and water shot will appear here as it happens.
           </p>
         ) : (
-          <div className="overflow-x-auto mt-3 -mx-2">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-[10px] uppercase tracking-wide text-neutral-400 border-b border-neutral-200">
-                  <th className="text-left font-semibold px-2 py-2">When</th>
-                  <th className="text-left font-semibold px-2 py-2">Chemical</th>
-                  <th className="text-right font-semibold px-2 py-2">Requested</th>
-                  <th className="text-right font-semibold px-2 py-2">By steps</th>
-                  <th className="text-right font-semibold px-2 py-2">By weight</th>
-                  <th className="text-right font-semibold px-2 py-2">Deviation</th>
-                  <th className="text-left font-semibold px-2 py-2">Verdict</th>
-                </tr>
-              </thead>
-              <tbody>
-                {doses.map((d) => {
-                  const dev = num(d.deviation_percent)
-                  const failed = d.verdict === 'Failed'
-                  return (
-                    <tr key={d.dispense_id}
-                      className={`border-b border-neutral-100 ${failed ? 'bg-rose-50' : ''}`}>
-                      <td className="px-2 py-2 text-xs text-neutral-500 whitespace-nowrap">
-                        {new Date(d.started_at).toLocaleTimeString()}
-                      </td>
-                      <td className="px-2 py-2">
-                        <span className="font-medium text-neutral-800">
-                          {d.chemicals?.chemical_name ?? (d.kind === 'Water' ? 'Water' : d.kind === 'Flush_Water' ? 'Flush water' : '—')}
-                        </span>
-                        {d.station_tanks?.tank_index != null && (
-                          <span className="text-xs text-neutral-400"> · cartridge {d.station_tanks.tank_index}</span>
-                        )}
-                      </td>
-                      <td className="px-2 py-2 text-right tabular-nums">{fmt(d.requested_ml, 1)} mL</td>
-                      <td className="px-2 py-2 text-right tabular-nums text-neutral-600">{fmt(d.volume_by_steps_ml, 1)}</td>
-                      <td className="px-2 py-2 text-right tabular-nums text-neutral-600">{fmt(d.volume_by_weight_ml, 1)}</td>
-                      <td className={`px-2 py-2 text-right tabular-nums font-semibold ${
-                        dev == null ? 'text-neutral-400'
-                        : Math.abs(dev) > Number(d.hard_limit_percent) ? 'text-rose-700'
-                        : Math.abs(dev) > Number(d.tolerance_percent) ? 'text-amber-600' : 'text-emerald-700'}`}>
-                        {dev == null ? '—' : `${dev > 0 ? '+' : ''}${dev.toFixed(2)}%`}
-                      </td>
-                      <td className="px-2 py-2">
+          <>
+            <Table.CardList className="mt-3" items={doses} getKey={(d) => d.dispense_id} render={(d) => (
+              <>
+                <div className="flex items-start justify-between gap-3">
+                  <p className="font-medium text-neutral-800">{doseName(d)}</p>
+                  {verdictBadge(d.verdict)}
+                </div>
+                <p className="text-xs text-neutral-600">
+                  Asked {fmt(d.requested_ml, 1)} mL · steps {fmt(d.volume_by_steps_ml, 1)} · weight {fmt(d.volume_by_weight_ml, 1)}
+                </p>
+                <p className="text-xs text-neutral-500 flex justify-between">
+                  <span>{formatTimeIST(d.started_at)}</span>
+                  <span className={cn('font-semibold', deviationTone(d))}>{deviationText(d)}</span>
+                </p>
+                {d.failure_reason && <p className="text-xs text-rose-700">{d.failure_reason}</p>}
+              </>
+            )} />
+
+            <Table className="hidden sm:block mt-3">
+              <Table.Root>
+                <Table.Head>
+                  <tr>
+                    <Table.HeaderCell>Chemical</Table.HeaderCell>
+                    <Table.HeaderCell>When</Table.HeaderCell>
+                    {['Requested', 'By steps', 'By weight', 'Deviation'].map((h) => (
+                      <Table.HeaderCell key={h} className="text-right">{h}</Table.HeaderCell>
+                    ))}
+                    <Table.HeaderCell>Verdict</Table.HeaderCell>
+                  </tr>
+                </Table.Head>
+                <Table.Body>
+                  {doses.map((d) => (
+                    <Table.Row key={d.dispense_id} className={d.verdict === 'Failed' ? 'bg-rose-50 hover:bg-rose-50' : ''}>
+                      <Table.Cell className="font-medium">{doseName(d)}</Table.Cell>
+                      <Table.Cell className="whitespace-nowrap text-neutral-600">{formatTimeIST(d.started_at)}</Table.Cell>
+                      <Table.Cell className="text-right tabular-nums">{fmt(d.requested_ml, 1)} mL</Table.Cell>
+                      <Table.Cell className="text-right tabular-nums">{fmt(d.volume_by_steps_ml, 1)}</Table.Cell>
+                      <Table.Cell className="text-right tabular-nums">{fmt(d.volume_by_weight_ml, 1)}</Table.Cell>
+                      <Table.Cell className={cn('text-right tabular-nums font-semibold', deviationTone(d))}>{deviationText(d)}</Table.Cell>
+                      <Table.Cell>
                         {verdictBadge(d.verdict)}
                         {d.failure_reason && <p className="text-[11px] text-rose-700 mt-0.5">{d.failure_reason}</p>}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table.Root>
+            </Table>
+          </>
         )}
       </div>
     </div>

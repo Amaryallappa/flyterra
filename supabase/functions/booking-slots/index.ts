@@ -1,12 +1,13 @@
 /**
  * GET /functions/v1/booking-slots?field_ids=1,2&date=YYYY-MM-DD
  *
- * Slot availability and the quote for a set of fields on one day.
+ * Free times and job length for a set of fields on one day. The price is not
+ * here: it comes from quote_spray_job() in the database.
  *
  * The caller must be signed in, and a farmer may only ask about their own fields.
  *
  * Response: available_slots, t_req_mins,
- * t_req_breakdown, total_cost, drone_id, station_id, coverage.
+ * t_req_breakdown, drone_id, station_id, coverage.
  */
 import { serveNetlify, type NetlifyEvent } from '../_shared/netlify_shim.ts'
 import { assertFieldsVisibleTo, denied, getCaller, json, serviceClient } from '../_shared/auth.ts'
@@ -142,7 +143,7 @@ export const handler = async (event: NetlifyEvent) => {
     .select(`
       field_id, field_name, area_acres, station_id,
       coverage_status, nearest_station_id, distance_to_station_m,
-      base_stations!fields_station_id_fkey(status, minutes_per_acre, station_refill_time_mins, base_setup_time_mins, price_per_acre, daily_start_time, daily_end_time, area_per_refill, station_serial_no)
+      base_stations!fields_station_id_fkey(status, minutes_per_acre, station_refill_time_mins, base_setup_time_mins, daily_start_time, daily_end_time, area_per_refill, station_serial_no)
     `)
     .in('field_id', fieldIds)
 
@@ -307,7 +308,6 @@ export const handler = async (event: NetlifyEvent) => {
   }
   const slots = Object.keys(slotDrones).sort()
 
-  const totalCost = Math.round(totalAcres * opParams.price_per_acre * 100) / 100
   const hours = Math.floor(totalMins / 60)
   const mins  = Math.round(totalMins % 60)
 
@@ -327,9 +327,7 @@ export const handler = async (event: NetlifyEvent) => {
         refill_time_mins:  refillTime,
         total_mins:        totalMins,
         total_hours:       hours ? `${hours}h ${mins}m` : `${mins}m`,
-        price_per_acre:    opParams.price_per_acre,
       },
-      total_cost: totalCost,
       // Kept for callers that book the first offered slot. Prefer slot_drones.
       drone_id: slots.length ? slotDrones[slots[0]] : drone.drone_id,
       slot_drones: slotDrones,

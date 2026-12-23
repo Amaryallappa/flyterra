@@ -9,7 +9,7 @@ browser calls them at `https://<project>.supabase.co/functions/v1/<name>`.
 | `register`, `auth-register` | anyone | Create a farmer account |
 | `auth-login` | anyone | Sign in (kept for older clients) |
 | `booking-slots` | signed in, own fields | Free times for a job |
-| `booking-create` | signed in, own fields | Price the job and open a payment |
+| `booking-create` | signed in, own fields | Price the job (service + chemicals + GST, from `quote_spray_job()`) and open a payment for that total |
 | `booking-verify-payment` | signed in, own payment | Turn a finished payment into a booking |
 | `razorpay-webhook` | Razorpay only (signed) | The same, if the browser was closed |
 | `operator-actions`, `operations-launch` | operator, admin | Verify fields, confirm, launch, finish or stop jobs |

@@ -4,7 +4,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { adminApi } from '@/api/admin'
 import { apiErrorMsg } from '@/api/client'
 import { useForm } from 'react-hook-form'
-import { MapContainer, TileLayer, Marker, useMapEvents, LayersControl } from 'react-leaflet'
+import { MapContainer, Marker, useMapEvents } from 'react-leaflet'
+import { SwitchableTiles } from '@/components/SatelliteTiles'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { Plus, Trash2, Edit2, Loader2, X, Droplets, Zap, Activity,
@@ -330,20 +331,7 @@ function MapPicker({ lat, lng, onChange }: { lat: number; lng: number; onChange:
   return (
     <div className="h-64 w-full rounded-xl overflow-hidden border border-gray-200 mt-2">
       <MapContainer center={[lat || 20.5937, lng || 78.9629]} zoom={15} style={{ height: '100%', width: '100%' }}>
-        <LayersControl position="topright">
-          <LayersControl.BaseLayer checked name="Satellite">
-            <TileLayer url="https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}" attribution="Google Satellite" maxZoom={22} />
-          </LayersControl.BaseLayer>
-          <LayersControl.BaseLayer name="Hybrid">
-            <TileLayer url="https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}" attribution="Google Hybrid" maxZoom={22} />
-          </LayersControl.BaseLayer>
-          <LayersControl.BaseLayer name="Terrain">
-            <TileLayer url="https://mt1.google.com/vt/lyrs=p&x={x}&y={y}&z={z}" attribution="Google Terrain" maxZoom={22} />
-          </LayersControl.BaseLayer>
-          <LayersControl.BaseLayer name="Streets">
-            <TileLayer url="https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}" attribution="Google Streets" maxZoom={22} />
-          </LayersControl.BaseLayer>
-        </LayersControl>
+        <SwitchableTiles />
         <Marker position={[lat || 20.5937, lng || 78.9629]} />
         <MapEvents />
       </MapContainer>
@@ -400,7 +388,8 @@ function LiveStrip() {
       ) : metaQ.data.length === 0 ? (
         <p className="px-4 py-4 text-sm text-neutral-500">No stations yet.</p>
       ) : metaQ.data.map((m) => {
-        const st = states.find((x) => x.station_id === m.station_id) ?? null
+        // Without a heartbeat the row only holds its starting values.
+        const st = states.find((x) => x.station_id === m.station_id && x.last_heartbeat) ?? null
         const dr = drones.find((x) => x.operation_id != null && st?.operation_id === x.operation_id)
         const age = ageMs(st?.last_heartbeat, now)
         const stale = age == null || age > STALE_HEARTBEAT_MS
@@ -415,7 +404,7 @@ function LiveStrip() {
                 <span className="font-normal text-neutral-400"> · {m.status}</span>
               </p>
               <p className="text-xs text-neutral-500 truncate">
-                {st ? phase.title : 'no state reported'}
+                {stale && st && 'Last known: '}{phase.title}
                 {st?.water_level_l != null && ` · water ${Number(st.water_level_l).toFixed(1)} L`}
                 {st?.drone_docked && ' · drone docked'}
               </p>
@@ -427,8 +416,10 @@ function LiveStrip() {
               </span>
             )}
             {st?.last_error && <AlertTriangle size={14} className="text-rose-500 shrink-0" />}
-            {stale ? (
-              <span className="badge-yellow whitespace-nowrap">stale · {ageText(age)}</span>
+            {age == null ? (
+              <span className="badge-gray whitespace-nowrap">never reported</span>
+            ) : stale ? (
+              <span className="badge-yellow whitespace-nowrap">not live · {ageText(age)}</span>
             ) : (
               <span className="badge-green whitespace-nowrap">live · {ageText(age)}</span>
             )}

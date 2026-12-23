@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { MapContainer, TileLayer, useMap } from 'react-leaflet'
+import { MapContainer, useMap } from 'react-leaflet'
+import { SatelliteTiles } from '@/components/SatelliteTiles'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import '@geoman-io/leaflet-geoman-free'
@@ -631,10 +632,7 @@ export default function AddFieldPage() {
               center={INDIA_CENTRE}
               zoom={6}
               style={{ height: '100%', width: '100%' }}>
-              <TileLayer
-                url="https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"
-                attribution="Google Satellite"
-              />
+              <SatelliteTiles />
               <StationCircles stations={stations} highlightStationId={highlightStationId} />
               <UserLocationPin position={userPosition} />
               <PolygonDrawer onCoords={setBoundary} initial={draft.boundary} />

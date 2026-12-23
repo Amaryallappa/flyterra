@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom'
 import { fieldsApi, isBookable, type Field } from '@/api/fields'
 import { bookingsApi, type BookingListItem } from '@/api/bookings'
 import { Map, CalendarPlus, Clock, CheckCircle2, ChevronRight, AlertTriangle } from 'lucide-react'
-import { format } from 'date-fns'
+import { DashboardSkeleton, ErrorState, Table } from '@/components/ui'
+import { formatDateIST, formatINR, formatTimeRangeIST } from '@/utils/format'
 
 function statusBadge(status: string) {
   const map: Record<string, string> = {
@@ -13,9 +14,24 @@ function statusBadge(status: string) {
   return <span className={map[status] ?? 'badge-gray'}>{status.replace('_', ' ')}</span>
 }
 
+const fieldNames = (b: BookingListItem) =>
+  b.booking_fields?.map((bf) => bf.fields?.field_name).filter(Boolean).join(', ') ?? ''
+
 export default function FarmerDashboard() {
-  const { data: fields = [] }   = useQuery({ queryKey: ['fields'],   queryFn: fieldsApi.list })
-  const { data: bookings = [] } = useQuery({ queryKey: ['bookings'], queryFn: () => bookingsApi.list() })
+  const fieldsQ   = useQuery({ queryKey: ['fields'],   queryFn: fieldsApi.list })
+  const bookingsQ = useQuery({ queryKey: ['bookings'], queryFn: () => bookingsApi.list() })
+
+  if (fieldsQ.isLoading || bookingsQ.isLoading) return <DashboardSkeleton />
+  // Without this a failed request looked like an account with no fields, and
+  // told a farmer who has several to go and add a first one.
+  if (!fieldsQ.data || !bookingsQ.data) return (
+    <div className="card">
+      <ErrorState title="We could not load your dashboard" error={fieldsQ.error ?? bookingsQ.error}
+        onRetry={() => { fieldsQ.refetch(); bookingsQ.refetch() }} />
+    </div>
+  )
+  const fields = fieldsQ.data
+  const bookings = bookingsQ.data
 
   // A field only counts as ready when a base station covers it AND an operator
   // has verified it — the two gates the booking wizard enforces.
@@ -120,27 +136,20 @@ export default function FarmerDashboard() {
         <div className="card">
           <h2 className="font-semibold text-gray-900 mb-4">Active Sprays</h2>
           <div className="space-y-3">
-            {activeBookings.map((b: BookingListItem) => {
-              const fieldNames = b.booking_fields
-                ?.map((bf) => bf.fields?.field_name)
-                .filter(Boolean)
-                .join(', ') ?? ''
-              return (
+            {activeBookings.map((b) => (
                 <Link key={b.booking_id} to={`/farmer/bookings/${b.booking_id}`}
                   className="flex items-center justify-between p-3 rounded-lg bg-green-50 hover:bg-green-100 transition-colors">
                   <div>
                     <p className="font-medium text-gray-900 text-sm">
-                      Booking #{b.booking_id} — {format(new Date(b.scheduled_start), 'MMM d, yyyy')}
+                      Booking #{b.booking_id}{fieldNames(b) ? ` · ${fieldNames(b)}` : ''}
                     </p>
                     <p className="text-xs text-gray-500">
-                      {format(new Date(b.scheduled_start), 'HH:mm')}
-                      {fieldNames ? ` · ${fieldNames}` : ''}
+                      {formatTimeRangeIST(b.scheduled_start, b.scheduled_end)}
                     </p>
                   </div>
                   {statusBadge(b.service_status)}
                 </Link>
-              )
-            })}
+            ))}
           </div>
         </div>
       )}
@@ -159,36 +168,42 @@ export default function FarmerDashboard() {
             <Link to="/farmer/book" className="btn-primary text-sm mt-4 inline-block">Book Your First Spray</Link>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left border-b border-gray-100">
-                  <th className="pb-2 font-medium text-gray-500">Date</th>
-                  <th className="pb-2 font-medium text-gray-500">Fields</th>
-                  <th className="pb-2 font-medium text-gray-500">Cost</th>
-                  <th className="pb-2 font-medium text-gray-500">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {recentBookings.map((b: BookingListItem) => {
-                  const fieldNames = b.booking_fields
-                    ?.map((bf) => bf.fields?.field_name)
-                    .filter(Boolean)
-                    .join(', ') ?? '—'
-                  return (
-                    <tr key={b.booking_id} className="hover:bg-gray-50">
-                      <td className="py-3 text-gray-900">
-                        {format(new Date(b.scheduled_start), 'MMM d')}
-                      </td>
-                      <td className="py-3 text-gray-600 truncate max-w-[140px]">{fieldNames}</td>
-                      <td className="py-3 font-medium">₹{Number(b.total_cost).toFixed(0)}</td>
-                      <td className="py-3">{statusBadge(b.service_status)}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <Table.CardList items={recentBookings} getKey={(b) => b.booking_id} render={(b) => (
+              <Link to={`/farmer/bookings/${b.booking_id}`} className="block">
+                <span className="flex items-start justify-between gap-3">
+                  <span className="font-medium text-gray-900">{fieldNames(b) || `Booking #${b.booking_id}`}</span>
+                  {statusBadge(b.service_status)}
+                </span>
+                <span className="flex justify-between text-sm text-gray-600 mt-1">
+                  <span>{formatDateIST(b.scheduled_start)}</span>
+                  <span className="font-medium text-gray-900">{formatINR(b.total_cost)}</span>
+                </span>
+              </Link>
+            )} />
+
+            <Table className="hidden sm:block">
+              <Table.Root>
+                <Table.Head>
+                  <tr>
+                    {['Date', 'Fields', 'Cost', 'Status'].map((h) => <Table.HeaderCell key={h}>{h}</Table.HeaderCell>)}
+                  </tr>
+                </Table.Head>
+                <Table.Body>
+                  {recentBookings.map((b) => (
+                    <Table.Row key={b.booking_id}>
+                      <Table.Cell className="whitespace-nowrap">
+                        <Link to={`/farmer/bookings/${b.booking_id}`} className="hover:underline">{formatDateIST(b.scheduled_start)}</Link>
+                      </Table.Cell>
+                      <Table.Cell className="truncate max-w-[240px]">{fieldNames(b) || '—'}</Table.Cell>
+                      <Table.Cell className="font-medium">{formatINR(b.total_cost)}</Table.Cell>
+                      <Table.Cell>{statusBadge(b.service_status)}</Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table.Root>
+            </Table>
+          </>
         )}
       </div>
     </div>

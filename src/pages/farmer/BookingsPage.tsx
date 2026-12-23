@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { bookingsApi, BookingListItem } from '@/api/bookings'
-import { format } from 'date-fns'
+import { formatAcres, formatINR, formatTimeRangeIST } from '@/utils/format'
+import { CardListSkeleton, ErrorState } from '@/components/ui'
 import { Calendar, CalendarPlus, ChevronRight, XCircle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { apiErrorMsg } from '@/api/client'
@@ -21,7 +22,7 @@ export default function BookingsPage() {
   const qc = useQueryClient()
   const [tab, setTab] = useState('All')
 
-  const { data: bookings = [], isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['bookings'],
     queryFn: () => bookingsApi.list(),
   })
@@ -32,13 +33,15 @@ export default function BookingsPage() {
     onError: (err: unknown) => toast.error(apiErrorMsg(err, 'Could not cancel')),
   })
 
+  const bookings = data ?? []
   const filtered = tab === 'All'
     ? bookings
     : bookings.filter((b: BookingListItem) => b.service_status === tab)
 
-  if (isLoading) return (
-    <div className="flex items-center justify-center h-48">
-      <div className="animate-spin h-8 w-8 border-4 border-brand-500 border-t-transparent rounded-full" />
+  if (isLoading) return <CardListSkeleton />
+  if (!data) return (
+    <div className="card">
+      <ErrorState title="We could not load your bookings" error={error} onRetry={() => refetch()} />
     </div>
   )
 
@@ -82,19 +85,15 @@ export default function BookingsPage() {
                     <p className="text-[10px] uppercase tracking-wider font-bold text-brand-500/60">Scheduled</p>
                     <div className="flex items-center gap-1.5 text-xs text-gray-700">
                       <Calendar size={13} className="text-gray-400" />
-                      <span>{format(new Date(b.scheduled_start), 'd MMM yyyy, hh:mm a').toLowerCase()}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 text-xs text-gray-400 ml-5">
-                      <span>→ {format(new Date(b.scheduled_end), 'd MMM yyyy, hh:mm a').toLowerCase()}</span>
+                      <span>{formatTimeRangeIST(b.scheduled_start, b.scheduled_end)}</span>
                     </div>
                   </div>
                   <p className="text-sm text-gray-500">
-                    {b.field_count} field{b.field_count !== 1 ? 's' : ''} · {b.total_acres.toFixed(2)} acres
+                    {b.field_count} field{b.field_count !== 1 ? 's' : ''} · {formatAcres(b.total_acres)}
                   </p>
                 </div>
                 <div className="text-right flex-shrink-0">
-                  <p className="font-bold text-gray-900">₹{b.total_cost.toFixed(0)}</p>
-                  <p className="text-xs text-gray-400 mt-0.5">{b.total_acres.toFixed(2)} acres</p>
+                  <p className="font-bold text-gray-900">{formatINR(b.total_cost)}</p>
                 </div>
               </div>
 

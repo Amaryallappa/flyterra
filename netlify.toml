@@ -63,13 +63,3 @@
   [headers.values]
     X-Robots-Tag  = "noindex"
     Cache-Control = "no-store"
-
-# The drone ground-control page is a live operator tool, linked from inside the
-# app, so it has to stay reachable — but it carries no sign-in of its own. Keep
-# it out of search results and out of caches. This is mitigation, not
-# protection: see M7 in docs/AUDIT_WEB.md for what real protection requires.
-[[headers]]
-  for = "/drone-gcs.html"
-  [headers.values]
-    X-Robots-Tag  = "noindex, nofollow"
-    Cache-Control = "no-store"

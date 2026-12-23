@@ -1,12 +1,14 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Loader2, AlertTriangle, ShieldCheck, ChevronRight, ChevronDown, Filter,
+  AlertTriangle, ShieldCheck, ChevronRight, ChevronDown, Filter,
   RefreshCw, ScanLine,
 } from 'lucide-react'
 import { adminApi } from '@/api/admin'
 import { verificationApi, type DispenseLog, type DispenseVerdict } from '@/api/chemicals'
 import { supabaseErrorMsg } from '@/api/supabase'
+import { Table, TableSkeleton } from '@/components/ui'
+import { formatDateTimeIST } from '@/utils/format'
 
 interface Station {
   station_id: number
@@ -409,7 +411,7 @@ export default function DoseVerificationPage() {
 
       {/* Table */}
       {isLoading ? (
-        <div className="flex justify-center py-20"><Loader2 size={24} className="animate-spin text-brand-500" /></div>
+        <TableSkeleton cols={6} />
       ) : isError ? (
         <div className="card border-rose-200 bg-rose-50/50">
           <div className="flex items-start gap-3">
@@ -435,8 +437,35 @@ export default function DoseVerificationPage() {
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm bg-white rounded-xl border border-gray-100 overflow-hidden">
+        <>
+        <Table.CardList items={rows} getKey={(log) => log.dispense_id} render={(log) => (
+          <>
+            <button className="w-full text-left" aria-expanded={open === log.dispense_id}
+              onClick={() => setOpen(open === log.dispense_id ? null : log.dispense_id)}>
+              <span className="flex items-start justify-between gap-3">
+                <span className="font-medium text-gray-900">
+                  {log.chemicals?.chemical_name ?? log.kind.replace('_', ' ')}
+                </span>
+                {verdictBadge(log)}
+              </span>
+              <span className="block text-xs text-gray-500 mt-1">
+                {formatDateTimeIST(log.started_at)}
+                {log.booking_id !== null && ` · booking #${log.booking_id}`}
+                {log.station_tanks?.tank_index != null && ` · tank ${log.station_tanks.tank_index}`}
+              </span>
+              <span className="block text-sm text-gray-700 mt-1.5">
+                Asked {ml(log.requested_ml)} mL · steps {ml(log.volume_by_steps_ml)} · weight {ml(log.volume_by_weight_ml)}
+              </span>
+              <span className="mt-1.5 flex items-center gap-1 text-xs font-medium text-gray-500">
+                {open === log.dispense_id ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                {open === log.dispense_id ? 'Hide' : 'Show'} the reasoning
+              </span>
+            </button>
+            {open === log.dispense_id && <div className="-mx-4 -mb-4 overflow-hidden rounded-b-2xl"><Explanation log={log} /></div>}
+          </>
+        )} />
+        <Table className="hidden sm:block">
+          <Table.Root>
             <thead className="bg-gray-50 text-gray-500">
               <tr>
                 {['', 'Time', 'Booking', 'Tank', 'Chemical', 'Requested mL', 'By steps mL',
@@ -462,7 +491,7 @@ export default function DoseVerificationPage() {
                         {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-gray-600">
-                        {new Date(log.started_at).toLocaleString()}
+                        {formatDateTimeIST(log.started_at)}
                       </td>
                       <td className="px-3 py-3 font-mono text-gray-500">
                         {log.booking_id === null ? '—' : `#${log.booking_id}`}
@@ -506,8 +535,9 @@ export default function DoseVerificationPage() {
                 )
               })}
             </tbody>
-          </table>
-        </div>
+          </Table.Root>
+        </Table>
+        </>
       )}
 
       <p className="text-xs text-gray-400">

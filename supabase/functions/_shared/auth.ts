@@ -39,6 +39,14 @@ export function serviceClient(): SupabaseClient {
   )
 }
 
+/** Reads with the signed-in person's own access, not the server's. */
+export function callerClient(authHeader: string | null | undefined) {
+  return createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+    auth: { autoRefreshToken: false, persistSession: false },
+    global: { headers: { Authorization: authHeader ?? '' } },
+  })
+}
+
 /** Anon client, for the sign-in path only. */
 export function anonClient(): SupabaseClient {
   return createClient(

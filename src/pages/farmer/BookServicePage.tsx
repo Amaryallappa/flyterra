@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useMutation, keepPreviousData } from '@tanstack/react-query'
 import { fieldsApi, Field } from '@/api/fields'
-import { bookingsApi, SlotResponse, CartridgeConfig, SlotUnavailableError } from '@/api/bookings'
+import { bookingsApi, SlotResponse, CartridgeConfig, PriceChangedError, SlotUnavailableError } from '@/api/bookings'
 import { listStationCoverage } from '@/api/coverage'
 import {
-  chemicalsApi, quoteSprayJob, saveBookingChemicals, densityUnconfirmed,
+  chemicalsApi, quoteSprayJob, densityUnconfirmed,
   type Chemical, type Quote,
 } from '@/api/chemicals'
 import { useNavigate, Navigate, Link } from 'react-router-dom'
@@ -15,7 +15,7 @@ import {
   CheckCircle2, ChevronRight, ChevronLeft, Loader2, FlaskConical,
   AlertTriangle, Info, Droplets, RotateCw, Clock, Hand, Radio,
 } from 'lucide-react'
-import { format } from 'date-fns'
+import { formatDateIST, formatDuration, formatINR, formatLitres, toISTDateInput } from '@/utils/format'
 
 // ── Wizard state ──────────────────────────────────────────────────────────────
 
@@ -72,8 +72,7 @@ const n = (v: unknown): number => {
   return Number.isFinite(x) ? x : 0
 }
 
-const inr = (v: unknown): string =>
-  `₹${n(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+const inr = (v: unknown): string => formatINR(n(v))
 
 /** Label rate band as text, e.g. "600–1600 ml/acre". */
 function labelBand(c: Chemical): string | null {
@@ -83,6 +82,11 @@ function labelBand(c: Chemical): string | null {
   if (lo != null && hi != null) return `${lo}–${hi} ml/acre`
   if (lo != null) return `min ${lo} ml/acre`
   return `max ${hi} ml/acre`
+}
+
+/** Above the label maximum: the server refuses the booking. */
+function aboveMaximum(c: Chemical | undefined, rate: number): boolean {
+  return n(c?.max_ml_per_acre) > 0 && rate > n(c?.max_ml_per_acre)
 }
 
 function outsideLabelRate(c: Chemical, rate: number): boolean {
@@ -111,7 +115,7 @@ export default function BookServicePage() {
   const [step, setStep] = useState(0)
   const [state, setState] = useState<WizardState>({
     selectedFields: [],
-    date: format(new Date(), 'yyyy-MM-dd'),
+    date: toISTDateInput(),
     selections: [],
     selectedSlot: null,
     slotResponse: null,
@@ -196,6 +200,7 @@ export default function BookServicePage() {
     isFetching: quoting,
     isError: quoteFailed,
     error: quoteErrObj,
+    refetch: refetchQuote,
   } = useQuery<Quote>({
     queryKey: ['spray-quote', quoteInput.fields, validSelections, quoteInput.station],
     queryFn: () => quoteSprayJob(
@@ -208,6 +213,8 @@ export default function BookServicePage() {
   })
 
   const liveQuote = quote && !quote.error ? quote : null
+  // Set when the server says the price moved. Holds the total shown before.
+  const [oldTotal, setOldTotal] = useState<number | null>(null)
 
   const { isFetching: loadingSlots, error: slotError } = useQuery({
     queryKey: ['slots', state.selectedFields, state.date],
@@ -250,8 +257,11 @@ export default function BookServicePage() {
                           && state.slotResponse?.slot_drones?.[state.selectedSlot])
                         || state.drone_id!,
       station_id:       state.station_id!,
+      chemicals:        state.selections.map((s) => ({ chemical_id: s.chemical_id, ml_per_acre: n(s.ml_per_acre) })),
+      quoted_total_paise: liveQuote!.total_paise,
     }),
     onSuccess: (summary) => {
+      setOldTotal(null)
       if (summary.razorpay) {
         // Collect all data required to create the booking on backend
         const details = {
@@ -269,7 +279,13 @@ export default function BookServicePage() {
         toast.error('Razorpay initialization failed. Contact support.')
       }
     },
-    onError: (err: unknown) => toast.error(apiErrorMsg(err, 'Booking failed')),
+    onError: (err: unknown) => {
+      if (err instanceof PriceChangedError) {
+        setOldTotal(liveQuote?.total_cost ?? null)
+        void refetchQuote()
+      }
+      toast.error(apiErrorMsg(err, 'Booking failed'))
+    },
   })
 
   const openRazorpay = (rz: NonNullable<typeof createBooking.data>['razorpay'], details: any) => {
@@ -293,24 +309,6 @@ export default function BookServicePage() {
             razorpay_signature:   response.razorpay_signature,
           }, details)
           toast.success('Payment successful! Booking confirmed.')
-
-          // The booking row now exists — record exactly which chemicals and
-          // doses it was booked with. A failure here must not look like a
-          // failed payment, so it is reported separately.
-          const lines = liveQuote?.chemical_lines ?? []
-          if (verifyRes?.booking_id && lines.length > 0) {
-            try {
-              await saveBookingChemicals(verifyRes.booking_id, lines)
-            } catch (chemErr: unknown) {
-              console.error('saveBookingChemicals failed', chemErr)
-              toast.error(
-                'Booking is paid, but the chemical list could not be saved '
-                + `(${supabaseErrorMsg(chemErr, 'unknown error')}). `
-                + 'Please tell support before the job runs.',
-                { duration: 9000 },
-              )
-            }
-          }
 
           navigate(`/farmer/bookings/${verifyRes.booking_id}`)
         } catch {
@@ -347,7 +345,8 @@ export default function BookServicePage() {
   const canNext = () => {
     if (step === 0) return state.selectedFields.length > 0
     if (step === 1) {
-      return state.selections.length > 0 && state.selections.every((s) => n(s.ml_per_acre) > 0)
+      return state.selections.length > 0 && state.selections.every((s) =>
+        n(s.ml_per_acre) > 0 && !aboveMaximum(chemById.get(s.chemical_id), n(s.ml_per_acre)))
     }
     if (step === 2) return !!state.selectedSlot
     return false
@@ -652,8 +651,9 @@ export default function BookServicePage() {
                                       <AlertTriangle size={13} className="mt-0.5 flex-shrink-0" />
                                       <span>
                                         <strong>{rate} ml/acre is outside the label rate</strong> ({band}).
-                                        Spraying off-label can damage the crop and is a legal risk —
-                                        you can still book, but please confirm with your agronomist.
+                                        {aboveMaximum(c, rate)
+                                          ? 'Lower the dose to continue.'
+                                          : 'A low dose may not work. Please confirm with your agronomist.'}
                                       </span>
                                     </p>
                                   )}
@@ -733,7 +733,7 @@ export default function BookServicePage() {
                 <input
                   type="date"
                   value={state.date}
-                  min={format(new Date(), 'yyyy-MM-dd')}
+                  min={toISTDateInput()}
                   onChange={(e) => setState((s) => ({ ...s, date: e.target.value, selectedSlot: null }))}
                   className="input py-2 shadow-sm border-gray-200" />
               </div>
@@ -741,7 +741,7 @@ export default function BookServicePage() {
 
             <div className="pt-2 border-t border-gray-100">
               <p className="text-sm font-medium text-gray-700 mb-3">
-                Available Slots for {format(new Date(state.date), 'MMMM d, yyyy')}
+                Available Slots for {formatDateIST(state.date)}
               </p>
             </div>
             {loadingSlots ? (
@@ -815,9 +815,9 @@ export default function BookServicePage() {
                 {state.slotResponse.t_req_breakdown && (
                   <div className="text-xs text-gray-500 bg-gray-50 rounded-xl p-3 space-y-1">
                     {[
-                      ['Spray time', `${state.slotResponse.t_req_breakdown.spray_time_mins.toFixed(0)} min`],
-                      ['Setup', `${state.slotResponse.t_req_breakdown.setup_time_mins.toFixed(0)} min`],
-                      ['Refill time', `${state.slotResponse.t_req_breakdown.refill_time_mins.toFixed(0)} min`],
+                      ['Spray time', formatDuration(state.slotResponse.t_req_breakdown.spray_time_mins)],
+                      ['Setup', formatDuration(state.slotResponse.t_req_breakdown.setup_time_mins)],
+                      ['Refill time', formatDuration(state.slotResponse.t_req_breakdown.refill_time_mins)],
                       ['Refills required', `${state.slotResponse.t_req_breakdown.n_refills} times`],
                     ].map(([l, v]) => (
                       <div key={l} className="flex justify-between">
@@ -841,10 +841,10 @@ export default function BookServicePage() {
                   .filter((f: Field) => state.selectedFields.includes(f.field_id))
                   .map((f: Field) => f.field_name).join(', ')],
                 ['Total Area', `${totalArea.toFixed(2)} acres`],
-                ['Date', format(new Date(state.date), 'MMMM d, yyyy')],
+                ['Date', formatDateIST(state.date)],
                 ['Time', state.selectedSlot ?? '—'],
                 ['Est. Duration', state.slotResponse?.t_req_breakdown.total_hours ?? '—'],
-                ['Per Acre Price', `₹${state.slotResponse?.t_req_breakdown.price_per_acre ?? '—'}`],
+                ['Per Acre Price', formatINR(liveQuote?.price_per_acre)],
               ].map(([label, value]) => (
                 <div key={label} className="flex justify-between border-b border-gray-100 pb-2 last:border-0 last:pb-0">
                   <span className="text-gray-500">{label}</span>
@@ -865,9 +865,7 @@ export default function BookServicePage() {
                     const rate = n(sel.ml_per_acre)
                     const line = liveQuote?.chemical_lines.find((l) => l.chemical_id === sel.chemical_id)
                     const totalMl = line ? n(line.total_ml) : rate * totalArea
-                    const totalDisplay = totalMl >= 1000
-                      ? `${(totalMl / 1000).toFixed(2)} L`
-                      : `${totalMl.toFixed(0)} ml`
+                    const totalDisplay = formatLitres(totalMl, 'ml')
 
                     return (
                       <div key={sel.chemical_id}
@@ -899,11 +897,12 @@ export default function BookServicePage() {
               {liveQuote && (
                 <div className="pt-3 border-t border-gray-100 space-y-1.5 text-xs">
                   <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-2">Job Quote</p>
+                  {minimumNote(liveQuote) && <p className="text-gray-500">{minimumNote(liveQuote)}</p>}
                   {[
                     ['Spray volume', `${n(liveQuote.spray_volume_litres).toFixed(1)} L`],
                     ['Tankfuls needed', `${liveQuote.tankfuls_needed} × ${n(liveQuote.tank_capacity_litres).toFixed(0)} L tank`],
                     ['Refill trips', String(liveQuote.refill_trips)],
-                    ['Estimated flight time', `${n(liveQuote.estimated_minutes).toFixed(0)} min`],
+                    ['Estimated flight time', formatDuration(liveQuote.estimated_minutes)],
                     ['Service cost', inr(liveQuote.service_cost)],
                     ['Chemicals', inr(liveQuote.chemical_cost)],
                     [`GST (${n(liveQuote.gst_percent).toFixed(0)}%)`, inr(liveQuote.gst_amount)],
@@ -913,24 +912,17 @@ export default function BookServicePage() {
                       <span className="font-medium text-gray-700">{v}</span>
                     </div>
                   ))}
-                  <div className="flex justify-between pt-1.5 border-t border-gray-100">
-                    <span className="text-gray-600 font-semibold">Quoted job total</span>
-                    <span className="font-bold text-gray-900">{inr(liveQuote.total_cost)}</span>
-                  </div>
                 </div>
               )}
 
               <div className="pt-4 mt-2 border-t-2 border-brand-100 flex justify-between items-center">
                 <span className="font-bold text-gray-900 text-lg">Total Amount</span>
-                <span className="font-black text-brand-600 text-2xl">₹{state.slotResponse?.total_cost ?? '—'}</span>
+                <span className="font-black text-brand-600 text-2xl">{formatINR(liveQuote?.total_cost)}</span>
               </div>
-              {liveQuote && state.slotResponse &&
-                Math.abs(n(state.slotResponse.total_cost) - n(liveQuote.total_cost)) > 1 && (
-                <p className="text-[11px] text-gray-500 flex items-start gap-1.5">
-                  <Info size={12} className="mt-0.5 flex-shrink-0" />
-                  The amount collected now is the per-acre service charge from the scheduler.
-                  The chemical lines above are recorded with the booking and dispensed by the
-                  station at the doses shown.
+              {oldTotal !== null && liveQuote && !quoting && (
+                <p role="alert" className="text-sm text-amber-800 flex items-start gap-1.5">
+                  <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
+                  The price changed from {inr(oldTotal)} to {inr(liveQuote.total_cost)}. Nothing was charged.
                 </p>
               )}
             </div>
@@ -965,9 +957,12 @@ export default function BookServicePage() {
             <button
               type="button"
               onClick={() => createBooking.mutate()}
-              disabled={createBooking.isPending}
+              disabled={createBooking.isPending || quoting || !liveQuote}
               className="btn-primary w-full py-3 text-base">
-              {createBooking.isPending ? 'Creating booking…' : 'Pay Now →'}
+              {createBooking.isPending ? 'Creating booking…'
+                : quoting ? 'Updating the price…'
+                : !liveQuote ? 'Price not available'
+                : oldTotal !== null ? `Accept and pay ${inr(liveQuote.total_cost)}` : 'Pay Now →'}
             </button>
           </div>
         )}
@@ -986,6 +981,13 @@ export default function BookServicePage() {
       </div>
     </div>
   )
+}
+
+/** Why a small job costs more than acres x price, or null when it does not. */
+function minimumNote(q: Quote): string | null {
+  if (q.min_charge_applied) return `The minimum service charge of ${inr(q.min_charge)} applies to this job.`
+  if (q.min_acres_applied) return `Jobs under ${n(q.min_billable_acres)} acre are charged as ${n(q.min_billable_acres)} acre.`
+  return null
 }
 
 // ── Quote panel ───────────────────────────────────────────────────────────────
@@ -1040,7 +1042,7 @@ function QuotePanel({
     ['Spray volume', `${n(quote.spray_volume_litres).toFixed(1)} L`, 'water + chemical'],
     ['Tankfuls', String(quote.tankfuls_needed), `${n(quote.tank_capacity_litres).toFixed(0)} L tank`],
     ['Refill trips', String(quote.refill_trips)],
-    ['Est. time', `${n(quote.estimated_minutes).toFixed(0)} min`],
+    ['Est. time', formatDuration(quote.estimated_minutes)],
   ]
 
   return (
@@ -1095,6 +1097,7 @@ function QuotePanel({
         )}
 
         <div className="space-y-1 text-xs pt-1 border-t border-gray-100">
+          {minimumNote(quote) && <p className="pt-1 text-gray-500">{minimumNote(quote)}</p>}
           {[
             ['Service', inr(quote.service_cost)],
             ['Chemicals', inr(quote.chemical_cost)],

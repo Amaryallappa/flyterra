@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Monitor, X, WifiOff, Loader2 } from 'lucide-react'
 import { supabase } from '@/api/supabase'
 import { ErrorState, IconButton } from '@/components/ui'
-import { formatDateIST, formatDateTimeIST, formatINR, formatTimeIST } from '@/utils/format'
+import { formatDateIST, formatDateTimeIST, formatTimeIST } from '@/utils/format'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -12,7 +12,6 @@ export interface Drone {
   status: string
   station_id: number | null
   operation_type: string
-  price_per_acre: number
   minutes_per_acre?: number
   active_date?: string
   drone_companion_url: string | null
@@ -62,11 +61,9 @@ interface FlightLog {
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
-export function buildGcsUrl(drone: Drone): string {
-  const restUrl = drone.drone_companion_url?.replace(/\/$/, '') ?? ''
-  const p = new URLSearchParams()
-  if (restUrl) p.set('rest', restUrl)
-  return `/drone-gcs.html?${p.toString()}`
+/** The control station finds the drone's address itself, from this number. */
+export function buildGcsUrl(drone: { drone_id: number }): string {
+  return `/operator/drones/${drone.drone_id}/control`
 }
 
 function fmt(v: number | null | undefined, decimals = 1): string {
@@ -192,9 +189,6 @@ export default function DroneDetailPanel({
 
           <dt className="text-gray-500">Type</dt>
           <dd>{drone.operation_type}</dd>
-
-          <dt className="text-gray-500">Price / Acre</dt>
-          <dd>{formatINR(drone.price_per_acre)}</dd>
 
           <dt className="text-gray-500">Status</dt>
           <dd>{statusBadge(drone.status)}</dd>

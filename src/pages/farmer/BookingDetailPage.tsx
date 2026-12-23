@@ -1,8 +1,9 @@
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { bookingsApi, BookingDetail } from '@/api/bookings'
-import { format } from 'date-fns'
-import { ArrowLeft, Loader2, Calendar, ClipboardList } from 'lucide-react'
+import { formatAcres, formatDateIST, formatDuration, formatINR, formatLitres, formatTimeIST, formatTimeRangeIST } from '@/utils/format'
+import { CardListSkeleton, EmptyState, ErrorState } from '@/components/ui'
+import { ArrowLeft, Calendar, ClipboardList } from 'lucide-react'
 
 
 function statusBadge(status: string) {
@@ -16,20 +17,24 @@ function statusBadge(status: string) {
 export default function BookingDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const bookingId = parseInt(id ?? '0')
+  const bookingId = Number(id)
+  const validId = Number.isInteger(bookingId) && bookingId > 0
 
-  const { data: booking, isLoading } = useQuery<BookingDetail>({
+  const { data: booking, isLoading, error, refetch } = useQuery<BookingDetail>({
     queryKey: ['booking', bookingId],
     queryFn: () => bookingsApi.get(bookingId),
+    enabled: validId,
   })
 
-  if (isLoading) return (
-    <div className="flex items-center justify-center h-48">
-      <Loader2 size={24} className="animate-spin text-brand-500" />
+  if (isLoading) return <CardListSkeleton />
+
+  if (!booking) return (
+    <div className="card">
+      {error
+        ? <ErrorState title="We could not load this booking" error={error} onRetry={() => refetch()} />
+        : <EmptyState title="Booking not found" description="It may have been removed, or the link is wrong." />}
     </div>
   )
-
-  if (!booking) return <div className="card text-center py-20 text-gray-400">Booking not found</div>
 
   const isLive = booking.service_status === 'In_Progress'
   const totalAcres = booking.total_acres
@@ -37,7 +42,7 @@ export default function BookingDetailPage() {
   return (
     <div className="space-y-6 max-w-4xl">
       <div className="flex items-center gap-3">
-        <button onClick={() => navigate(-1)} className="text-gray-400 hover:text-gray-600">
+        <button onClick={() => navigate(-1)} aria-label="Back" className="text-gray-400 hover:text-gray-600">
           <ArrowLeft size={20} />
         </button>
         <div className="flex-1">
@@ -47,10 +52,7 @@ export default function BookingDetailPage() {
           </div>
           <div className="flex items-center gap-1.5 text-xs text-gray-700">
             <Calendar size={13} className="text-gray-400" />
-            <span>{format(new Date(booking.scheduled_start), 'd MMM yyyy, hh:mm a').toLowerCase()}</span>
-          </div>
-          <div className="flex items-center gap-1.5 text-xs text-gray-400 ml-5">
-            <span>→ {format(new Date(booking.scheduled_end), 'd MMM yyyy, hh:mm a').toLowerCase()}</span>
+            <span>{formatTimeRangeIST(booking.scheduled_start, booking.scheduled_end)}</span>
           </div>
         </div>
       </div>
@@ -62,11 +64,15 @@ export default function BookingDetailPage() {
             <div className="space-y-3 text-sm">
               {[
                 ['Fields', booking.fields.map((f: { field_name: string }) => f.field_name).join(', ')],
-                ['Total Area', `${totalAcres.toFixed(2)} acres`],
-                ['Date', format(new Date(booking.scheduled_start), 'MMMM d, yyyy')],
-                ['Time', `${format(new Date(booking.scheduled_start), 'HH:mm')} – ${format(new Date(booking.scheduled_end), 'HH:mm')}`],
-                ['Amount Paid', `₹${booking.total_cost.toFixed(0)}`],
-                ['Price/Acre', `₹${booking.price_per_acre.toFixed(0)}`],
+                ['Total Area', formatAcres(totalAcres)],
+                ['Date', formatDateIST(booking.scheduled_start)],
+                ['Time', `${formatTimeIST(booking.scheduled_start, { suffix: false })} – ${formatTimeIST(booking.scheduled_end)}`],
+                ...(booking.price_breakdown ? [
+                  ['Service', formatINR(booking.price_breakdown.service_cost)],
+                  ['Chemicals', formatINR(booking.price_breakdown.chemical_cost)],
+                  [`GST (${booking.price_breakdown.gst_percent}%)`, formatINR(booking.price_breakdown.gst_amount)],
+                ] : []),
+                ['Amount Paid', formatINR(booking.total_cost)],
               ].map(([label, value]) => (
                 <div key={label} className="flex justify-between border-b border-gray-50 pb-2 last:border-0 last:pb-0">
                   <span className="text-gray-500">{label}</span>
@@ -88,7 +94,7 @@ export default function BookingDetailPage() {
                       <p className="text-[10px] text-gray-400">{c.ml_per_acre} ml/acre</p>
                     </div>
                     <p className="font-bold text-gray-900">
-                      {c.total_ml >= 1000 ? `${(c.total_ml / 1000).toFixed(2)} L` : `${c.total_ml.toFixed(0)} ml`}
+                      {formatLitres(c.total_ml, 'ml')}
                     </p>
                   </div>
                 ))}
@@ -101,8 +107,8 @@ export default function BookingDetailPage() {
             <h2 className="font-semibold text-gray-900 mb-3 text-sm">Time Breakdown</h2>
             <div className="space-y-2 text-xs text-gray-500">
               {[
-                ['Spray time', `${booking.t_req_breakdown.spray_time_mins.toFixed(0)} min`],
-                ['Setup', `${booking.t_req_breakdown.setup_time_mins.toFixed(0)} min`],
+                ['Spray time', formatDuration(booking.t_req_breakdown.spray_time_mins)],
+                ['Setup', formatDuration(booking.t_req_breakdown.setup_time_mins)],
                 ['Refills', `${booking.t_req_breakdown.n_refills} cycles`],
                 ['Est. Total', booking.t_req_breakdown.total_hours],
               ].map(([l, v]) => (

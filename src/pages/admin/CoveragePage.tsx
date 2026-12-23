@@ -10,7 +10,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { MapContainer, TileLayer, Circle, Polygon, Marker, Popup, useMap } from 'react-leaflet'
+import { MapContainer, Circle, Polygon, Marker, Popup, useMap } from 'react-leaflet'
+import { SatelliteTiles } from '@/components/SatelliteTiles'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import {
@@ -20,11 +21,13 @@ import {
 import toast from 'react-hot-toast'
 import {
   listStationCoverage, listCoverageRequests, setCapacity, reassignField,
-  type StationCoverage, type CoverageRequest,
+  type StationCoverage,
 } from '@/api/coverage'
 import { rulesApi } from '@/api/chemicals'
 import { supabase, supabaseErrorMsg } from '@/api/supabase'
 import { radiusForAcres } from '@/utils/missionPlanner'
+import { CardListSkeleton, ErrorState, Table } from '@/components/ui'
+import { formatAcres, formatDateIST } from '@/utils/format'
 
 const DEFAULT_CENTER: [number, number] = [20.5937, 78.9629]
 
@@ -262,6 +265,32 @@ export default function CoveragePage() {
   const totalCapacity = stations.reduce((s, x) => s + Number(x.service_capacity_acres), 0)
   const totalAssigned = stations.reduce((s, x) => s + Number(x.assigned_acres), 0)
 
+  const actions = (r: (typeof requests)[number]) => (
+    <>
+      <button
+        onClick={() => { if (r.centroid) { setFocus([r.centroid.lat, r.centroid.lng]); setFocusZoom(14) } }}
+        disabled={!r.centroid}
+        className="text-[11px] font-medium text-neutral-500 hover:text-neutral-900 disabled:opacity-30 mr-3">
+        <MapPin size={11} className="inline" /> Show
+      </button>
+      <select
+        className="text-xs border border-neutral-200 rounded-lg px-2 py-1"
+        value=""
+        onChange={(e) => {
+          const v = e.target.value
+          if (!v) return
+          reassign.mutate({ fieldId: r.field_id, stationId: v === 'auto' ? null : Number(v) })
+          e.target.value = ''
+        }}>
+        <option value="">Assign…</option>
+        <option value="auto">Re-run the rule</option>
+        {stations.map((s) => (
+          <option key={s.station_id} value={s.station_id}>Pin to {s.station_serial_no}</option>
+        ))}
+      </select>
+    </>
+  )
+
   return (
     <div className="space-y-5">
       <div>
@@ -274,7 +303,7 @@ export default function CoveragePage() {
         </p>
       </div>
 
-      <div className="grid sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {[
           { label: 'Stations', value: String(stations.length), sub: `${stations.filter((s) => s.accepts_new_fields).length} accepting` },
           { label: 'Capacity', value: `${totalCapacity.toFixed(0)} ac`, sub: `${totalAssigned.toFixed(1)} ac assigned` },
@@ -293,7 +322,7 @@ export default function CoveragePage() {
       <div className="card !p-0 overflow-hidden">
         <div className="h-[460px]">
           <MapContainer center={center} zoom={12} style={{ height: '100%', width: '100%' }}>
-            <TileLayer url="https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}" attribution="Google Satellite" />
+            <SatelliteTiles />
             {stations.map((s) => {
               if (s.last_known_lat == null || s.last_known_lng == null) return null
               const pos: [number, number] = [Number(s.last_known_lat), Number(s.last_known_lng)]
@@ -369,9 +398,9 @@ export default function CoveragePage() {
           <Target size={12} /> Station capacity
         </p>
         {stationsQ.isLoading ? (
-          <div className="py-8 flex justify-center"><Loader2 className="animate-spin text-neutral-300" size={20} /></div>
+          <CardListSkeleton count={2} />
         ) : stationsQ.isError ? (
-          <p className="text-sm text-rose-600 py-4">{supabaseErrorMsg(stationsQ.error)}</p>
+          <ErrorState compact title="We could not load the stations" error={stationsQ.error} onRetry={() => stationsQ.refetch()} />
         ) : stations.length === 0 ? (
           <p className="text-sm text-neutral-400 py-4">No base stations yet.</p>
         ) : (
@@ -389,9 +418,9 @@ export default function CoveragePage() {
           <Users size={12} /> Waiting list — fields outside every station
         </p>
         {requestsQ.isLoading ? (
-          <div className="py-8 flex justify-center"><Loader2 className="animate-spin text-neutral-300" size={20} /></div>
+          <CardListSkeleton count={2} />
         ) : requestsQ.isError ? (
-          <p className="text-sm text-rose-600 py-4">{supabaseErrorMsg(requestsQ.error)}</p>
+          <ErrorState compact title="We could not load the waiting list" error={requestsQ.error} onRetry={() => requestsQ.refetch()} />
         ) : requests.length === 0 ? (
           <div className="py-8 text-center">
             <CheckCircle2 size={22} className="text-emerald-500 mx-auto" />
@@ -399,69 +428,68 @@ export default function CoveragePage() {
             <p className="text-xs text-neutral-400 mt-1">Fields added outside every disc will queue here with the farmer's number.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto mt-3 -mx-2">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-[10px] uppercase tracking-wide text-neutral-400 border-b border-neutral-200">
-                  <th className="text-left font-semibold px-2 py-2">Field</th>
-                  <th className="text-left font-semibold px-2 py-2">Farmer</th>
-                  <th className="text-right font-semibold px-2 py-2">Acres</th>
-                  <th className="text-left font-semibold px-2 py-2">Nearest station</th>
-                  <th className="text-right font-semibold px-2 py-2">Distance</th>
-                  <th className="text-left font-semibold px-2 py-2">Asked</th>
-                  <th className="px-2 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {requests.map((r) => (
-                  <tr key={r.field_id} className={`border-b border-neutral-100 ${r.field_id === focusFieldId ? 'bg-amber-50' : ''}`}>
-                    <td className="px-2 py-2 font-medium text-neutral-800">
-                      {r.field_name}
-                      {r.crop_type && <span className="text-xs text-neutral-400"> · {r.crop_type}</span>}
-                    </td>
-                    <td className="px-2 py-2 text-neutral-600">
-                      {r.farmer_name ?? '—'}
-                      {r.mobile_number && (
-                        <a href={`tel:${r.mobile_number}`} className="text-xs text-neutral-400 flex items-center gap-1 hover:text-neutral-700">
-                          <Phone size={10} /> {r.mobile_number}
-                        </a>
-                      )}
-                    </td>
-                    <td className="px-2 py-2 text-right tabular-nums">{Number(r.area_acres).toFixed(2)}</td>
-                    <td className="px-2 py-2 text-neutral-600">{r.nearest_station_serial ?? '—'}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">
-                      {r.distance_km != null ? `${Number(r.distance_km).toFixed(1)} km` : '—'}
-                    </td>
-                    <td className="px-2 py-2 text-xs text-neutral-400 whitespace-nowrap">
-                      {new Date(r.created_at).toLocaleDateString()}
-                    </td>
-                    <td className="px-2 py-2 text-right whitespace-nowrap">
-                      <button
-                        onClick={() => { if (r.centroid) { setFocus([r.centroid.lat, r.centroid.lng]); setFocusZoom(14) } }}
-                        disabled={!r.centroid}
-                        className="text-[11px] font-medium text-neutral-500 hover:text-neutral-900 disabled:opacity-30 mr-3">
-                        <MapPin size={11} className="inline" /> Show
-                      </button>
-                      <select
-                        className="text-xs border border-neutral-200 rounded-lg px-2 py-1"
-                        value=""
-                        onChange={(e) => {
-                          const v = e.target.value
-                          if (!v) return
-                          reassign.mutate({ fieldId: r.field_id, stationId: v === 'auto' ? null : Number(v) })
-                          e.target.value = ''
-                        }}>
-                        <option value="">Assign…</option>
-                        <option value="auto">Re-run the rule</option>
-                        {stations.map((s) => (
-                          <option key={s.station_id} value={s.station_id}>Pin to {s.station_serial_no}</option>
-                        ))}
-                      </select>
-                    </td>
+          <div className="mt-3">
+            <Table.CardList items={requests} getKey={(r) => r.field_id} render={(r) => (
+              <>
+                <div className="flex items-start justify-between gap-3">
+                  <p className="font-medium text-neutral-800">{r.field_name}</p>
+                  <span className="text-sm tabular-nums">{formatAcres(r.area_acres)}</span>
+                </div>
+                <div className="text-sm text-neutral-600">
+                  {r.farmer_name ?? '—'}
+                  {r.mobile_number && (
+                    <a href={`tel:${r.mobile_number}`} className="text-xs text-neutral-500 flex items-center gap-1 hover:text-neutral-800">
+                      <Phone size={10} aria-hidden /> {r.mobile_number}
+                    </a>
+                  )}
+                </div>
+                <p className="text-xs text-neutral-500">
+                  {r.nearest_station_serial ? `${Number(r.distance_km ?? 0).toFixed(1)} km from ${r.nearest_station_serial} · ` : ''}
+                  asked {formatDateIST(r.created_at)}
+                </p>
+                <div>{actions(r)}</div>
+              </>
+            )} />
+            <Table className="hidden sm:block">
+              <Table.Root>
+                <Table.Head>
+                  <tr>
+                    <Table.HeaderCell sticky>Field</Table.HeaderCell>
+                    <Table.HeaderCell>Farmer</Table.HeaderCell>
+                    <Table.HeaderCell className="text-right">Acres</Table.HeaderCell>
+                    <Table.HeaderCell>Nearest station</Table.HeaderCell>
+                    <Table.HeaderCell className="text-right">Distance</Table.HeaderCell>
+                    <Table.HeaderCell>Asked</Table.HeaderCell>
+                    <Table.HeaderCell><span className="sr-only">Actions</span></Table.HeaderCell>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </Table.Head>
+                <Table.Body>
+                  {requests.map((r) => (
+                    <Table.Row key={r.field_id} className={r.field_id === focusFieldId ? 'bg-amber-50 hover:bg-amber-50' : ''}>
+                      <Table.Cell sticky className="font-medium">
+                        {r.field_name}
+                        {r.crop_type && <span className="text-xs text-neutral-400"> · {r.crop_type}</span>}
+                      </Table.Cell>
+                      <Table.Cell className="text-neutral-600">
+                        {r.farmer_name ?? '—'}
+                  {r.mobile_number && (
+                    <a href={`tel:${r.mobile_number}`} className="text-xs text-neutral-500 flex items-center gap-1 hover:text-neutral-800">
+                      <Phone size={10} aria-hidden /> {r.mobile_number}
+                    </a>
+                  )}
+                      </Table.Cell>
+                      <Table.Cell className="text-right tabular-nums">{formatAcres(r.area_acres, { unit: false })}</Table.Cell>
+                      <Table.Cell className="text-neutral-600">{r.nearest_station_serial ?? '—'}</Table.Cell>
+                      <Table.Cell className="text-right tabular-nums">
+                        {r.distance_km != null ? `${Number(r.distance_km).toFixed(1)} km` : '—'}
+                      </Table.Cell>
+                      <Table.Cell className="text-neutral-600 whitespace-nowrap">{formatDateIST(r.created_at)}</Table.Cell>
+                      <Table.Cell className="text-right whitespace-nowrap">{actions(r)}</Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table.Root>
+            </Table>
             <p className="text-[11px] text-neutral-400 px-2 pt-3">
               Pinning a field to a station overrides the disc — use it only for a farmer the team has agreed to serve.
             </p>

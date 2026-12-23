@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { operatorApi } from '@/api/operator'
-import { useSocket } from '@/hooks/useSocket'
-import { format } from 'date-fns'
+import { apiErrorMsg } from '@/api/client'
+import { buildGcsUrl } from '@/components/DroneDetailPanel'
+import { CardListSkeleton, ErrorState } from '@/components/ui'
+import { formatAcres, formatINR, formatTimeIST, formatTimeRangeIST } from '@/utils/format'
 import {
   CalendarDays, Loader2, Rocket, ChevronDown, ChevronRight,
   CheckCircle2, XCircle, Clock, Plane, Droplets, RefreshCw,
@@ -174,7 +176,7 @@ function OperationRow({ op }: { op: OperationItem }) {
           </div>
           <div className="min-w-0">
             <p className="font-semibold text-gray-800 truncate">{op.field_name}</p>
-            <p className="text-xs text-gray-400">{op.area_acres.toFixed(2)} ac</p>
+            <p className="text-xs text-gray-400">{formatAcres(op.area_acres)}</p>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
@@ -213,8 +215,8 @@ function OperationRow({ op }: { op: OperationItem }) {
 
       {(op.started_at || op.completed_at) && (
         <div className="mt-2 flex gap-4 text-xs text-gray-400">
-          {op.started_at && <span>Started: {format(new Date(op.started_at), 'HH:mm:ss')}</span>}
-          {op.completed_at && <span>Done: {format(new Date(op.completed_at), 'HH:mm:ss')}</span>}
+          {op.started_at && <span>Started: {formatTimeIST(op.started_at)}</span>}
+          {op.completed_at && <span>Done: {formatTimeIST(op.completed_at)}</span>}
         </div>
       )}
 
@@ -227,21 +229,11 @@ function OperationRow({ op }: { op: OperationItem }) {
 
 function OperationsPanel({ bookingId, onCompleted }: { bookingId: number; onCompleted: () => void }) {
   const qc = useQueryClient()
-  const { on } = useSocket()
-
-  const { data, isLoading, refetch } = useQuery<BookingOperations>({
+  const { data, isLoading, error, refetch } = useQuery<BookingOperations>({
     queryKey: ['ops', bookingId],
     queryFn: () => operatorApi.getBookingOperations(bookingId),
     refetchInterval: 10_000,
   })
-
-  useEffect(() => {
-    const off = on('operation_update', (payload: unknown) => {
-      const p = payload as { booking_id?: number }
-      if (p?.booking_id === bookingId) refetch()
-    })
-    return off
-  }, [on, bookingId, refetch])
 
   const complete = useMutation({
     mutationFn: () => operatorApi.completeBooking(bookingId),
@@ -253,14 +245,11 @@ function OperationsPanel({ bookingId, onCompleted }: { bookingId: number; onComp
       qc.invalidateQueries({ queryKey: ['ops', bookingId] })
       onCompleted()
     },
-    onError: (err: unknown) => {
-      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? 'Failed to complete'
-      toast.error(msg)
-    },
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not complete the booking')),
   })
 
-  if (isLoading) return <div className="flex justify-center py-6"><Loader2 size={18} className="animate-spin text-blue-500" /></div>
-  if (!data) return null
+  if (isLoading) return <CardListSkeleton count={1} />
+  if (!data) return <ErrorState compact title="We could not load the operations" error={error} onRetry={() => refetch()} />
 
   const inProgress = data.operations.filter((o) => o.status === 'In_Progress').length
   const completed  = data.operations.filter((o) => o.status === 'Completed').length
@@ -286,7 +275,7 @@ function OperationsPanel({ bookingId, onCompleted }: { bookingId: number; onComp
           </span>
         )}
         <span className="ml-auto">
-          {data.actual_start && `Started ${format(new Date(data.actual_start), 'HH:mm')}`}
+          {data.actual_start && `Started ${formatTimeIST(data.actual_start)}`}
         </span>
       </div>
 
@@ -332,10 +321,7 @@ function BookingCard({ booking }: { booking: BookingListItem }) {
       toast.success(`Booking #${booking.booking_id} confirmed`)
       invalidateAll()
     },
-    onError: (err: unknown) => {
-      const msg = (err as { message?: string })?.message ?? 'Confirm failed'
-      toast.error(msg)
-    },
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not confirm the booking')),
   })
 
   const releaseHold = useMutation({
@@ -344,10 +330,7 @@ function BookingCard({ booking }: { booking: BookingListItem }) {
       toast.success(`Booking #${booking.booking_id} released from hold → Confirmed`)
       invalidateAll()
     },
-    onError: (err: unknown) => {
-      const msg = (err as { message?: string })?.message ?? 'Release failed'
-      toast.error(msg)
-    },
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not release the booking')),
   })
 
   const launch = useMutation({
@@ -357,15 +340,11 @@ function BookingCard({ booking }: { booking: BookingListItem }) {
       invalidateAll()
       setExpanded(true)
     },
-    onError: (err: unknown) => {
-      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? 'Launch failed'
-      toast.error(msg)
-    },
+    onError: (err) => toast.error(apiErrorMsg(err, 'Could not launch the booking')),
   })
 
-  // Build GCS URL from companion URL
-  const gcsUrl = booking.drone_companion_url
-    ? `/drone-gcs.html?rest=${encodeURIComponent(booking.drone_companion_url)}`
+  const gcsUrl = booking.drone_id && booking.drone_companion_url
+    ? buildGcsUrl({ drone_id: booking.drone_id })
     : null
 
   const statusCls = BOOKING_STATUS_CFG[booking.service_status] ?? 'badge-gray'
@@ -373,7 +352,7 @@ function BookingCard({ booking }: { booking: BookingListItem }) {
   return (
     <div className={`card ${isOnHold ? 'border-l-4 border-l-yellow-400 bg-yellow-50/40' : ''}`}>
       {/* Header row */}
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
         {/* Left: booking info */}
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
@@ -392,21 +371,17 @@ function BookingCard({ booking }: { booking: BookingListItem }) {
             )}
           </div>
           <p className="text-sm text-gray-500 mt-1">
-            {format(new Date(booking.scheduled_start), 'MMM d, yyyy')}
-            {' · '}
-            {format(new Date(booking.scheduled_start), 'HH:mm')}
-            {' – '}
-            {format(new Date(booking.scheduled_end), 'HH:mm')}
+            {formatTimeRangeIST(booking.scheduled_start, booking.scheduled_end)}
           </p>
           <div className="flex gap-4 text-xs text-gray-400 mt-1">
             <span>{booking.field_count} field{booking.field_count !== 1 ? 's' : ''}</span>
-            <span>{booking.total_acres.toFixed(2)} ac total</span>
-            <span className="font-semibold text-gray-600">₹{booking.total_cost.toFixed(0)}</span>
+            <span>{formatAcres(booking.total_acres)}</span>
+            <span className="font-semibold text-gray-600">{formatINR(booking.total_cost)}</span>
           </div>
         </div>
 
         {/* Right: action buttons */}
-        <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+        <div className="flex items-center gap-2 flex-shrink-0 flex-wrap sm:justify-end">
 
           {/* Station details popover */}
           <StationPopover booking={booking} />
@@ -504,24 +479,38 @@ function EmptyState({ message }: { message: string }) {
   )
 }
 
+function JobList({ query, jobs, empty }: {
+  query: { isLoading: boolean; data?: unknown; error: unknown; refetch: () => unknown }
+  jobs: BookingListItem[]
+  empty: string
+}) {
+  if (query.isLoading) return <CardListSkeleton />
+  if (!query.data) {
+    return (
+      <div className="card">
+        <ErrorState title="We could not load the jobs" error={query.error} onRetry={() => query.refetch()} />
+      </div>
+    )
+  }
+  if (jobs.length === 0) return <EmptyState message={empty} />
+  return <section className="space-y-3">{jobs.map((b) => <BookingCard key={b.booking_id} booking={b} />)}</section>
+}
+
 // ── Main page ──────────────────────────────────────────────────────────────────
 
 export default function OperatorJobsPage() {
   const [tab, setTab] = useState<'today' | 'upcoming' | 'all'>('today')
 
-  const { data: today    = [], isLoading: lT, refetch: refetchToday } =
+  const todayQ =
     useQuery<BookingListItem[]>({ queryKey: ['op-today'],    queryFn: operatorApi.getTodayJobs,    refetchInterval: 30_000 })
-  const { data: upcoming = [], isLoading: lU } =
+  const upcomingQ =
     useQuery<BookingListItem[]>({ queryKey: ['op-upcoming'], queryFn: operatorApi.getUpcomingJobs, refetchInterval: 60_000 })
-  const { data: allJobs  = [], isLoading: lA } =
+  const allQ =
     useQuery<BookingListItem[]>({ queryKey: ['op-all'],      queryFn: operatorApi.getAllJobs,      refetchInterval: 60_000 })
 
-  const { on } = useSocket()
-
-  useEffect(() => {
-    const off = on('operation_update', () => refetchToday())
-    return off
-  }, [on, refetchToday])
+  const today    = todayQ.data ?? []
+  const upcoming = upcomingQ.data ?? []
+  const allJobs  = allQ.data ?? []
 
   const active    = today.filter((b) => b.service_status === 'In_Progress')
   const todayList = today.filter((b) =>
@@ -548,12 +537,12 @@ export default function OperatorJobsPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-gray-200">
+      <div className="flex border-b border-gray-200 overflow-x-auto">
         {TABS.map(({ key, label, count }) => (
           <button
             key={key}
             onClick={() => setTab(key)}
-            className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
+            className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
               tab === key
                 ? 'border-brand-500 text-brand-600'
                 : 'border-transparent text-gray-500 hover:text-gray-700'
@@ -571,41 +560,9 @@ export default function OperatorJobsPage() {
         ))}
       </div>
 
-      {/* Today */}
-      {tab === 'today' && (
-        <section className="space-y-3">
-          {lT
-            ? <div className="flex justify-center py-10"><Loader2 size={22} className="animate-spin text-blue-500" /></div>
-            : todayList.length === 0
-            ? <EmptyState message="No active jobs today" />
-            : todayList.map((b) => <BookingCard key={b.booking_id} booking={b} />)
-          }
-        </section>
-      )}
-
-      {/* Upcoming */}
-      {tab === 'upcoming' && (
-        <section className="space-y-3">
-          {lU
-            ? <div className="flex justify-center py-10"><Loader2 size={22} className="animate-spin text-blue-500" /></div>
-            : upcoming.length === 0
-            ? <EmptyState message="No upcoming jobs in the next 7 days" />
-            : upcoming.map((b) => <BookingCard key={b.booking_id} booking={b} />)
-          }
-        </section>
-      )}
-
-      {/* All bookings */}
-      {tab === 'all' && (
-        <section className="space-y-3">
-          {lA
-            ? <div className="flex justify-center py-10"><Loader2 size={22} className="animate-spin text-blue-500" /></div>
-            : allJobs.length === 0
-            ? <EmptyState message="No bookings found" />
-            : allJobs.map((b) => <BookingCard key={b.booking_id} booking={b} />)
-          }
-        </section>
-      )}
+      {tab === 'today'    && <JobList query={todayQ}    jobs={todayList} empty="No active jobs today" />}
+      {tab === 'upcoming' && <JobList query={upcomingQ} jobs={upcoming}  empty="No upcoming jobs in the next 7 days" />}
+      {tab === 'all'      && <JobList query={allQ}      jobs={allJobs}   empty="No bookings found" />}
     </div>
   )
 }

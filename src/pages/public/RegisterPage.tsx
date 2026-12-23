@@ -3,13 +3,14 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { Eye, EyeOff, Mail, Phone, User, AlertCircle, Check } from 'lucide-react'
+import { Eye, EyeOff, Mail, Phone, User, AlertCircle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAuth } from '@/contexts/AuthContext'
 import { apiErrorMsg } from '@/api/client'
 import { fetchFunction } from '@/api/functions'
 import { formatMobileNumber, MOBILE_REGEX } from '@/utils/format'
 import { AuthShell } from './AuthShell'
+import { PasswordChecks } from '@/components/PasswordChecks'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Field'
 
@@ -25,29 +26,6 @@ const schema = z.object({
 })
 
 type Form = z.infer<typeof schema>
-
-/** Four quick checks, shown live, so nobody is told "too short" only on submit. */
-function PasswordChecks({ value }: { value: string }) {
-  const rules = [
-    { label: 'At least 8 characters', ok: value.length >= 8 },
-    { label: 'A letter', ok: /[a-zA-Z]/.test(value) },
-    { label: 'A number', ok: /\d/.test(value) },
-  ]
-  if (!value) return null
-  return (
-    <ul className="mt-2 space-y-1">
-      {rules.map((r) => (
-        <li
-          key={r.label}
-          className={`flex items-center gap-1.5 text-xs ${r.ok ? 'text-emerald-700' : 'text-neutral-600'}`}
-        >
-          <Check size={12} aria-hidden className={r.ok ? 'opacity-100' : 'opacity-30'} />
-          {r.label}
-        </li>
-      ))}
-    </ul>
-  )
-}
 
 export default function RegisterPage() {
   const navigate = useNavigate()

@@ -10,6 +10,8 @@ import LoginPage      from '@/pages/public/LoginPage'
 import OperatorLoginPage from '@/pages/public/OperatorLoginPage'
 import AdminLoginPage from '@/pages/public/AdminLoginPage'
 import RegisterPage   from '@/pages/public/RegisterPage'
+import ForgotPasswordPage from '@/pages/public/ForgotPasswordPage'
+import ResetPasswordPage from '@/pages/public/ResetPasswordPage'
 import NotFoundPage   from '@/pages/public/NotFoundPage'
 
 // Everything behind a sign-in is fetched when it is first opened. That keeps the
@@ -32,6 +34,7 @@ const OperatorDashboard = lazyPage(() => import('@/pages/operator/OperatorDashbo
 const FieldVerifyPage   = lazyPage(() => import('@/pages/operator/FieldVerifyPage'))
 const OperatorJobsPage  = lazyPage(() => import('@/pages/operator/OperatorJobsPage'))
 const OperatorDronePage = lazyPage(() => import('@/pages/operator/OperatorDronePage'))
+const DroneControlStationPage = lazyPage(() => import('@/pages/operator/DroneControlStationPage'))
 
 // Admin pages
 const AdminLayout            = lazyPage(() => import('@/pages/admin/AdminLayout'))
@@ -49,6 +52,7 @@ const MediaManagementPage    = lazyPage(() => import('@/pages/admin/MediaManagem
 const ChemicalsPage          = lazyPage(() => import('@/pages/admin/ChemicalsPage'))
 const StationTanksPage       = lazyPage(() => import('@/pages/admin/StationTanksPage'))
 const DoseVerificationPage   = lazyPage(() => import('@/pages/admin/DoseVerificationPage'))
+const PricesPage             = lazyPage(() => import('@/pages/admin/PricesPage'))
 const DroneRulesPage         = lazyPage(() => import('@/pages/admin/DroneRulesPage'))
 const StationLivePage        = lazyPage(() => import('@/pages/admin/StationLivePage'))
 const CoveragePage           = lazyPage(() => import('@/pages/admin/CoveragePage'))
@@ -111,6 +115,8 @@ export default function App() {
           <Route path="/"         element={<LandingPage />} />
           <Route path="/login"    element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password"  element={<ResetPasswordPage />} />
           <Route path="/dashboard" element={<AuthRedirect />} />
 
           {/* Role-specific login pages outside protected areas for convenience */}
@@ -136,6 +142,11 @@ export default function App() {
             <Route path="drones"            element={<OperatorDronePage />} />
           </Route>
 
+          {/* Full screen, so it sits outside the operator layout but behind the same guard. */}
+          <Route path="/operator/drones/:id/control" element={
+            <RoleGuard roles={['Operator', 'Admin']} loginPath="/operator/login"><DroneControlStationPage /></RoleGuard>
+          } />
+
           {/* Admin */}
           <Route path="/admin" element={<RoleGuard roles={['Admin']} loginPath="/admin/login"><AdminLayout /></RoleGuard>}>
             <Route index                    element={<AdminDashboard />} />
@@ -152,6 +163,7 @@ export default function App() {
             <Route path="farmers"           element={<FarmersPage />} />
             <Route path="farmers/:id"       element={<FarmerDetailPage />} />
             <Route path="chemicals"         element={<ChemicalsPage />} />
+            <Route path="prices"            element={<PricesPage />} />
             <Route path="tanks"             element={<StationTanksPage />} />
             <Route path="verification"      element={<DoseVerificationPage />} />
             <Route path="drone-rules"       element={<DroneRulesPage />} />

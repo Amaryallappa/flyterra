@@ -8,18 +8,26 @@
  * Body: {
  *   station_id, drone_id, scheduled_start ("YYYY-MM-DDTHH:mm:ss", India time),
  *   field_ids: number[],
- *   chemicals?: { chemical_id, ml_per_acre }[],
+ *   chemicals: { chemical_id, ml_per_acre }[],
+ *   quoted_total_paise,             // the total the farmer was shown
  *   cartridge_config?: { c1_ml_per_acre ... c5_ml_per_acre },
  *   farmer_id?                      // staff only, when quoting for a customer
  * }
  * Response: { temp_ref_id, scheduled_start, scheduled_end, total_cost, razorpay }
+ *
+ * The price is quote_spray_job() in the database, the same answer the page shows:
+ * service + chemicals + GST. If it no longer matches quoted_total_paise, nothing
+ * is opened and the new quote is returned (409, price_changed) to be accepted.
  */
 import { serveNetlify, type NetlifyEvent } from '../_shared/netlify_shim.ts'
-import { assertFieldsVisibleTo, denied, getCaller, isStaff, json, serviceClient } from '../_shared/auth.ts'
+import { assertFieldsVisibleTo, denied, getCaller, isStaff, json, callerClient, serviceClient } from '../_shared/auth.ts'
 import { fieldsOutOfRange, jobEnd, jobTime, opParams, parseIst, withinWorkingDay } from '../_shared/booking.ts'
 import { razorpayApi, razorpayKeys } from '../_shared/razorpay.ts'
 
 const supabase = serviceClient()
+
+/** Far above any real dose; keeps every stored number inside its column. */
+const MAX_ML_PER_ACRE = 10_000
 
 type CoverageRow = {
   field_id: number
@@ -128,6 +136,11 @@ export const handler = async (event: NetlifyEvent) => {
     return json(400, { detail: 'Invalid JSON' })
   }
 
+  // Pages from before full pricing show a lower total and do not send these.
+  if (!Array.isArray(body.chemicals) || !Number.isSafeInteger(body.quoted_total_paise)) {
+    return json(409, { detail: 'This page is out of date. Please refresh the page and book again. Nothing was charged.', reason: 'page_outdated' })
+  }
+
   const droneId = Number(body.drone_id)
   const stationId = Number(body.station_id)
   const fieldIds = [...new Set((Array.isArray(body.field_ids) ? body.field_ids : []).map(Number))] as number[]
@@ -169,7 +182,7 @@ export const handler = async (event: NetlifyEvent) => {
   const coverage = await assertCoverage(fields, stationId)
   if (coverage) return coverage
 
-  // ── Time and price, both ours ────────────────────────────────────────────
+  // ── Time ─────────────────────────────────────────────────────────────────
   const start = parseIst(body.scheduled_start)
   if (!start) return json(422, { detail: 'Invalid start time' })
   if (start.getTime() < Date.now() || !withinWorkingDay(start, params)) {
@@ -178,8 +191,6 @@ export const handler = async (event: NetlifyEvent) => {
   const acres = fields.reduce((s, f) => s + Number(f.area_acres), 0)
   const { totalMins, nRefills } = jobTime(acres, params)
   const end = jobEnd(start, totalMins, params)
-  const totalCost = Math.round(acres * params.price_per_acre * 100) / 100
-  if (!(totalCost >= 1)) return json(409, { detail: 'This job has no valid price. Please contact support.', reason: 'bad_price' })
 
   // Per drone, as in booking-slots. A booking with no drone blocks every drone.
   const { data: clashes, error: clashErr } = await supabase
@@ -193,30 +204,53 @@ export const handler = async (event: NetlifyEvent) => {
 
   // ── Chemicals: ids and doses from the farmer, everything else from our tables
   const wanted = new Map<number, number>()
-  for (const c of Array.isArray(body.chemicals) ? body.chemicals : []) {
+  for (const c of body.chemicals) {
     const id = Number(c?.chemical_id)
     const dose = Number(c?.ml_per_acre)
-    if (!Number.isSafeInteger(id) || !(dose > 0) || !Number.isFinite(dose) || wanted.has(id)) {
+    if (!Number.isSafeInteger(id) || !(dose >= 0.01) || dose > MAX_ML_PER_ACRE || wanted.has(id)) {
       return json(422, { detail: 'One of the chemicals or doses is not valid.', reason: 'bad_chemicals' })
     }
     wanted.set(id, dose)
   }
-  let chemicals: unknown[] = []
-  if (wanted.size) {
-    const { data: quote, error } = await supabase.rpc('quote_spray_job', {
-      p_field_ids: fieldIds,
-      p_selections: [...wanted].map(([chemical_id, ml_per_acre]) => ({ chemical_id, ml_per_acre })),
-      p_station_id: stationId,
+  if (!wanted.size) return json(422, { detail: 'Choose at least one chemical for this job.', reason: 'no_chemicals' })
+
+  const { data: limits, error: limitsErr } = await callerClient(event.headers.authorization).from('chemicals')
+    .select('chemical_id, chemical_name, max_ml_per_acre').in('chemical_id', [...wanted.keys()])
+  if (limitsErr) return json(500, { detail: 'We could not check the chemicals. Please try again.' })
+  const over = limits.find(c => Number(c.max_ml_per_acre) > 0 && wanted.get(Number(c.chemical_id))! > Number(c.max_ml_per_acre))
+  if (over) {
+    return json(422, {
+      detail: `${over.chemical_name}: the most allowed is ${Number(over.max_ml_per_acre)} ml per acre. Please lower the dose. Nothing was charged.`,
+      reason: 'dose_too_high', chemical_id: Number(over.chemical_id), max_ml_per_acre: Number(over.max_ml_per_acre),
     })
-    chemicals = quote?.chemical_lines ?? []
-    if (error || chemicals.length !== wanted.size) {
-      return json(409, { detail: 'One of the chosen chemicals is no longer available. Please choose again.', reason: 'bad_chemicals' })
-    }
+  }
+
+  // ── Price ────────────────────────────────────────────────────────────────
+  const { data: quote, error: quoteErr } = await supabase.rpc('quote_spray_job', {
+    p_field_ids: fieldIds,
+    p_selections: [...wanted].map(([chemical_id, ml_per_acre]) => ({ chemical_id, ml_per_acre })),
+    p_station_id: stationId,
+  })
+  if (quote?.reason === 'no_price') return json(409, { detail: quote.error, reason: 'no_price' })
+  if (quoteErr || !quote || quote.error) {
+    console.error('quote failed:', quoteErr?.message ?? quote?.error)
+    return json(500, { detail: 'We could not price this job. Please try again.', reason: 'quote_failed' })
+  }
+  const chemicals = quote.chemical_lines as unknown[]
+  if (chemicals.length !== wanted.size || limits.length !== wanted.size) {
+    return json(409, { detail: 'One of the chosen chemicals is no longer available. Please choose again.', reason: 'bad_chemicals' })
+  }
+  const amount = Number(quote.total_paise)
+  if (!Number.isSafeInteger(amount) || amount < 100) {
+    return json(409, { detail: 'This job has no valid price. Please contact support.', reason: 'bad_price' })
+  }
+  if (amount !== body.quoted_total_paise) {
+    return json(409, { detail: 'The price has changed. Please check the new total before you pay. Nothing was charged.', reason: 'price_changed', quote })
   }
   const doses: Record<string, number> = {}
   for (let n = 1; n <= 5; n++) {
     const v = Number(body.cartridge_config?.[`c${n}_ml_per_acre`] ?? 0)
-    doses[n] = Number.isFinite(v) && v > 0 ? Math.round(v) : 0
+    doses[n] = Number.isFinite(v) && v > 0 ? Math.min(Math.round(v), MAX_ML_PER_ACRE) : 0
   }
 
   // ── Razorpay order ───────────────────────────────────────────────────────
@@ -224,7 +258,6 @@ export const handler = async (event: NetlifyEvent) => {
   if (!keys) return json(503, { detail: 'Online payment is not set up yet. Please contact support.', reason: 'payments_not_configured' })
 
   const tempRefId = `hec_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`
-  const amount = Math.round(totalCost * 100)
   const order = await razorpayApi(keys, 'orders', {
     amount, currency: 'INR', receipt: tempRefId, payment_capture: 1,
     notes: { station_id: String(stationId), field_ids: fieldIds.join(',').slice(0, 250) },
@@ -244,6 +277,7 @@ export const handler = async (event: NetlifyEvent) => {
     amount_paise: amount,
     cartridge_config: doses,
     chemicals,
+    price_breakdown: quote,
   })
   if (saveErr) {
     // Without the stored quote a payment could not become a booking, so do not offer to pay.
@@ -255,7 +289,7 @@ export const handler = async (event: NetlifyEvent) => {
     temp_ref_id: tempRefId,
     scheduled_start: start.toISOString(),
     scheduled_end: end.toISOString(),
-    total_cost: totalCost,
+    total_cost: quote.total_cost,
     razorpay: { razorpay_order_id: order.id, razorpay_key_id: keys.keyId, amount_paise: order.amount, currency: order.currency },
   })
 }

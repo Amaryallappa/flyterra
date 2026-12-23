@@ -4,11 +4,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Unified Drone GCS — Professional</title>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/Turf.js/6.5.0/turf.min.js"></script>
-  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <title>Drone GCS — Professional</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" integrity="sha512-h9FcoyWjHcOcmEVkxOfTLnmZFWIH0iZhZT1H2TbOq55xssQGEJHEaIm+PgoUaZbRvQTNTluNOEfb1ZRy6D3BOw==" crossorigin="anonymous" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" integrity="sha512-puJW3E/qXDqYp9IfhAI54BJEaWIfloJ7JWs7OeD5i6ruC9JZL1gERT1wjtwXFlh7CjE7ZJ+/vcRZRkIYIb6p4g==" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Turf.js/6.5.0/turf.min.js" integrity="sha512-Q7HOppxoH0L2M7hreVoFCtUZimR2YaY0fBewIYzkCgmNtgOOZ5IgMNYxHgfps0qrO1ef5m7L1FeHrhXlq1I9HA==" crossorigin="anonymous"></script>
 
   <style>
     /* ═══════════════════════════ RESET & TOKENS ═══════════════════════════ */
@@ -34,7 +33,7 @@
       --blue-d: #1565c0;
       --green: #43a047;
       --green-d: #2e7d32;
-      --yellow: #fdd835;
+      --yellow: #8a6a00;
       --yellow-d: #c0a000;
       --red: #e53935;
       --red-d: #b71c1c;
@@ -105,7 +104,7 @@
 
     .tab-btn.active {
       background: var(--blue-d);
-      color: var(--blue);
+      color: #fff;
       border-color: rgba(74, 158, 255, .3)
     }
 
@@ -560,7 +559,6 @@
     .vid-latency {
       background: rgba(0, 0, 0, .7);
       color: var(--red);
-      /* Red until connected */
       font-size: 10px;
       font-family: var(--font-mono);
       padding: 2px 6px;
@@ -823,68 +821,6 @@
       flex-shrink: 0;
     }
 
-    .wp-seq.type-takeoff {
-      background: rgba(61, 214, 140, .15);
-      color: var(--green)
-    }
-
-    .wp-seq.type-land {
-      background: rgba(255, 87, 87, .15);
-      color: var(--red)
-    }
-
-    .wp-seq.type-rtl {
-      background: rgba(245, 197, 66, .15);
-      color: var(--yellow)
-    }
-
-    .wp-seq.type-loiter {
-      background: rgba(167, 139, 250, .15);
-      color: var(--purple)
-    }
-
-    .wp-icon-cell {
-      width: 28px
-    }
-
-    .wp-cmd-badge {
-      display: inline-block;
-      font-size: 9px;
-      font-weight: 600;
-      padding: 1px 5px;
-      border-radius: 3px;
-      background: var(--s3);
-      color: var(--muted);
-      letter-spacing: .3px;
-    }
-
-    .wp-edit-btn,
-    .wp-del-btn {
-      background: transparent;
-      border: none;
-      cursor: pointer;
-      font-size: 13px;
-      padding: 2px 4px;
-      border-radius: 3px;
-    }
-
-    .wp-edit-btn {
-      color: var(--muted)
-    }
-
-    .wp-edit-btn:hover {
-      color: var(--text);
-      background: var(--s3)
-    }
-
-    .wp-del-btn {
-      color: var(--dim)
-    }
-
-    .wp-del-btn:hover {
-      color: var(--red)
-    }
-
     input.wp-inline {
       width: 100%;
       background: var(--s3);
@@ -899,6 +835,20 @@
     input.wp-inline:focus {
       outline: none;
       border-color: var(--blue)
+    }
+
+    .wp-del-btn {
+      background: transparent;
+      border: none;
+      cursor: pointer;
+      font-size: 13px;
+      padding: 2px 4px;
+      border-radius: 3px;
+      color: var(--dim)
+    }
+
+    .wp-del-btn:hover {
+      color: var(--red)
     }
 
     /* Settings modal */
@@ -1134,8 +1084,7 @@
             <div class="btn-grid" style="margin-top:8px">
               <button class="cbtn takeoff full" onclick="cmdTakeoff()">↑ TAKEOFF</button>
               <button class="cbtn" onclick="cmd('land')">↓ LAND</button>
-              <button class="cbtn" style="border-color:rgba(245,197,66,.5);color:var(--yellow)" onclick="cmd('rtl')">⟲
-                RTL</button>
+              <button class="cbtn" style="border-color:rgba(245,197,66,.5);color:var(--yellow)" onclick="cmd('rtl')">⟲ RTL</button>
             </div>
           </div>
 
@@ -1172,8 +1121,8 @@
             <div class="video-side-bar">
               <button class="vid-btn" title="Toggle HUD">🛰</button>
               <button class="vid-btn" title="Record Stream">⏺</button>
-              <button class="vid-btn" title="Fullscreen">⛶</button>
-              <button class="vid-btn" title="Video Settings">🛠</button>
+              <button class="vid-btn" title="Fullscreen" onclick="toggleFullscreen()">⛶</button>
+              <button class="vid-btn" title="Settings" onclick="openSettings()">🛠</button>
             </div>
             <div class="video-box" id="video-box">
               <video id="drone-video" autoplay playsinline muted></video>
@@ -1273,11 +1222,11 @@
 
   <div class="modal-bg" id="modal">
     <div class="modal">
-      <h2>⚙ WebRTC Connection Settings</h2>
+      <h2>⚙ Connection Settings</h2>
       <div class="mform-group">
-        <label>Backend URL (FastAPI HTTPS)</label>
-        <input id="cfg-url" value="http://localhost:8000" spellcheck="false" />
-        <small>The unified WebRTC backend URL for Signaling, Video, and Commands.</small>
+        <label>Drone computer address</label>
+        <input id="cfg-url" readonly spellcheck="false" />
+        <small>This comes from the drone's record. An admin can change it under Drones.</small>
       </div>
       <div class="mform-group">
         <label>Map Layer</label>
@@ -1288,19 +1237,21 @@
       </div>
       <div class="modal-btns">
         <button class="modal-btn cancel" onclick="closeSettings()">Cancel</button>
-        <button class="modal-btn save" onclick="saveSettings()">Save & Connect</button>
+        <button class="modal-btn save" onclick="saveSettings()">Save</button>
       </div>
     </div>
   </div>
 
+  <script>/*__GCS_CONFIG__*/</script>
   <script>
-    // ─── Config ─────────────────────────────────────────────────────────────────
-    const LS = 'drone_gcs_webrtc';
-    const simulationMode = new URLSearchParams(location.search).get('sim') === '1';
-    const simulationSocketUrl = new URLSearchParams(location.search).get('socket') || 'http://localhost:4000';
-    let cfg = JSON.parse(localStorage.getItem(LS) || '{}');
-    cfg.url = cfg.url || 'http://localhost:8000';
-    cfg.map = cfg.map || 'esri-satellite';
+    // ─── Config ──────────────────────────────────────────────────────────────────
+    // DroneControlStationPage reads the drone's address from its database row and
+    // puts it here. It is never taken from the page address or from this browser,
+    // so a crafted link cannot point the controls at another machine.
+    const cfg = window.GCS_CONFIG;
+    let savedMap = null;
+    try { savedMap = localStorage.getItem('drone_gcs_map'); } catch (e) { }
+    cfg.map = savedMap || 'esri-satellite';
 
     function openSettings() {
       document.getElementById('cfg-url').value = cfg.url;
@@ -1309,11 +1260,12 @@
     }
     function closeSettings() { document.getElementById('modal').classList.remove('open'); }
     function saveSettings() {
-      cfg.url = document.getElementById('cfg-url').value.trim();
-      cfg.map = document.getElementById('cfg-map').value;
-      localStorage.setItem(LS, JSON.stringify(cfg));
+      const map = document.getElementById('cfg-map').value;
       closeSettings();
-      location.reload();
+      if (map === cfg.map) return;
+      cfg.map = map;
+      try { localStorage.setItem('drone_gcs_map', map); } catch (e) { }
+      setBaseMap();
     }
 
     // ─── Tabs ────────────────────────────────────────────────────────────────────
@@ -1334,51 +1286,49 @@
       const ts = new Date().toLocaleTimeString('en-GB');
       const line = document.createElement('div');
       line.className = 'log-line';
-      // Built with textContent, never innerHTML: `msg` can be text straight off
-      // a drone, and innerHTML would let a device execute script in an admin's
-      // browser (security audit T3 / P7).
-      const mk = (cls, text) => {
+      // Messages can come from the aircraft, so they are written as text, never as HTML.
+      const lvl = String(level).replace(/[^A-Za-z]/g, '');
+      for (const [cls, text] of [['log-ts', ts], ['log-' + lvl, lvl], ['log-msg', msg]]) {
         const span = document.createElement('span');
         span.className = cls;
         span.textContent = String(text);
-        return span;
-      };
-      line.append(mk('log-ts', ts), mk('log-' + level, level), mk('log-msg', msg));
+        line.appendChild(span);
+      }
       logEl.insertBefore(line, logEl.firstChild);
       if (logEl.children.length > 300) logEl.removeChild(logEl.lastChild);
     }
-    function clearLog() { logEl.replaceChildren(); }
+    function clearLog() { logEl.innerHTML = ''; }
 
-    // ─── WebRTC Architecture (Data Channel & Video) ──────────────────────────────
+    // ─── WebRTC: DataChannel for Telemetry & Commands + Video Track ──────────────
     let pc = null;
     let dataChannel = null;
-    let simulationSocket = null;
 
     async function connectWebRTC() {
       const rtcPill = document.getElementById('p-rtc');
-      rtcPill.textContent = '\u25CC WebRTC Connecting...';
+      rtcPill.innerHTML = '<span class="dot dot-yellow dot-blink"></span> WebRTC Connecting...';
       rtcPill.className = 'pill pill-yellow';
 
       pc = new RTCPeerConnection({
         iceServers: [{ urls: ['stun:stun.l.google.com:19302'] }]
       });
 
-      // 1. Setup Incoming Video Track
+      // 1. Receive Video Track from drone
       pc.ontrack = (evt) => {
         if (evt.track.kind === 'video') {
-          log('INFO', 'WebRTC Video Track received');
+          log('INFO', 'WebRTC video track received');
           document.getElementById('drone-video').srcObject = evt.streams[0];
           document.getElementById('vid-latency').style.color = 'var(--green)';
+          document.getElementById('vid-latency').textContent = 'WebRTC ● Live';
         }
       };
 
-      // 2. Setup Data Channel for Telemetry & Commands
-      dataChannel = pc.createDataChannel("drone-data");
+      // 2. DataChannel for bidirectional telemetry + commands
+      dataChannel = pc.createDataChannel('drone-data');
 
       dataChannel.onopen = () => {
-        rtcPill.textContent = '\u25CF WebRTC Connected';
+        rtcPill.innerHTML = '<span class="dot dot-green"></span> WebRTC Connected';
         rtcPill.className = 'pill pill-green';
-        log('INFO', 'Data Channel open (Ready for Commands & Telemetry)');
+        log('INFO', 'DataChannel open — telemetry and commands active');
       };
 
       dataChannel.onmessage = (evt) => {
@@ -1388,21 +1338,30 @@
             updateUI(msg.data, msg.track || [], msg.mav_ok);
           } else if (msg.type === 'event') {
             log(msg.data.level, msg.data.message);
-          } else if (msg.type === 'pong') {
-            // Pong received
+          } else if (msg.type === 'mission') {
+            // Mission data received from drone download via DataChannel
+            waypoints = (msg.data || []).map((wp, i) => ({
+              seq: i, command: wp.command || 16,
+              lat: wp.lat, lon: wp.lon, alt: wp.alt,
+              param1: wp.param1 || 0, param2: wp.param2 || 0,
+              speed: 5
+            }));
+            renderWPTable();
+            log('INFO', `Mission synced via DataChannel: ${waypoints.length} waypoints`);
           }
         } catch (e) { }
       };
 
       dataChannel.onclose = () => {
-        rtcPill.textContent = '\u25CF WebRTC Disconnected';
+        rtcPill.innerHTML = '<span class="dot dot-red"></span> WebRTC Disconnected';
         rtcPill.className = 'pill pill-red';
         document.getElementById('vid-latency').style.color = 'var(--red)';
-        log('WARN', 'WebRTC connection lost. Retrying in 5s...');
+        document.getElementById('vid-latency').textContent = 'WebRTC ● Video';
+        log('WARN', 'WebRTC connection lost — retrying in 5s...');
         setTimeout(connectWebRTC, 5000);
       };
 
-      // 3. Negotiate Signaling
+      // 3. Negotiate Signaling with /offer endpoint
       try {
         pc.addTransceiver('video', { direction: 'recvonly' });
         const offer = await pc.createOffer();
@@ -1420,78 +1379,17 @@
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const answer = await response.json();
         await pc.setRemoteDescription(answer);
+        log('INFO', 'WebRTC signaling complete — awaiting DataChannel...');
 
       } catch (err) {
-        log('ERROR', 'WebRTC Signaling failed: ' + err.message);
+        log('ERROR', 'WebRTC signaling failed: ' + err.message);
+        rtcPill.innerHTML = '<span class="dot dot-red"></span> Signaling Failed';
+        rtcPill.className = 'pill pill-red';
         setTimeout(connectWebRTC, 5000);
       }
     }
 
-    function connectSimulationSocket() {
-      const rtcPill = document.getElementById('p-rtc');
-      rtcPill.textContent = 'SITL · Video Offline';
-      rtcPill.className = 'pill pill-muted';
-
-      if (!window.io) {
-        log('ERROR', 'Socket.IO client failed to load. Check the network connection and reload.');
-        return;
-      }
-
-      const track = [];
-      simulationSocket = window.io(simulationSocketUrl, { transports: ['websocket'] });
-      simulationSocket.on('connect', () => {
-        simulationSocket.emit('join_drone', { drone_id: 1 });
-        document.getElementById('p-mav').textContent = 'SITL Connected';
-        document.getElementById('p-mav').className = 'pill pill-yellow';
-        log('INFO', 'Connected to local SITL companion');
-      });
-      simulationSocket.on('connect_error', (err) => {
-        document.getElementById('p-mav').textContent = 'SITL Disconnected';
-        document.getElementById('p-mav').className = 'pill pill-red';
-        log('WARN', 'SITL connection failed: ' + err.message);
-      });
-      simulationSocket.on('disconnect', () => {
-        document.getElementById('p-mav').textContent = 'SITL Disconnected';
-        document.getElementById('p-mav').className = 'pill pill-red';
-        log('WARN', 'SITL companion disconnected');
-      });
-      simulationSocket.on('drone_telemetry', (frame) => {
-        const lat = frame.gps_lat;
-        const lon = frame.gps_lng;
-        if (Number.isFinite(lat) && Number.isFinite(lon)) {
-          track.push([lat, lon]);
-          if (track.length > 300) track.shift();
-        }
-
-        updateUI({
-          alt_rel: frame.altitude_meters,
-          alt_msl: frame.alt_msl,
-          speed: frame.speed_mps,
-          climb: frame.climb_mps,
-          heading: frame.heading_deg,
-          rssi: frame.rssi,
-          gps_sats: frame.gps_sats,
-          throttle: frame.throttle_pct,
-          battery_pct: frame.remaining_percentage,
-          lat,
-          lon,
-          gps_fix: frame.gps_fix_type,
-          gps_hdop: frame.gps_hdop,
-          mode: frame.flight_mode,
-          armed: frame.armed,
-          roll: frame.roll_deg,
-          pitch: frame.pitch_deg,
-          yaw: frame.yaw_deg
-        }, track, true);
-        setText('v-bat-v', frame.voltage_total != null ? frame.voltage_total.toFixed(1) + 'V' : '–V');
-      });
-      simulationSocket.on('command_ack', (ack) => {
-        const ok = ack.status === 'ok';
-        log(ok ? 'INFO' : 'ERROR', ok ? `${ack.command} accepted` : (ack.msg || 'Command failed'));
-      });
-    }
-
-    // 4. DataChannel Heartbeat
+    // DataChannel heartbeat
     setInterval(() => {
       if (dataChannel && dataChannel.readyState === 'open') {
         dataChannel.send(JSON.stringify({ action: 'ping' }));
@@ -1500,37 +1398,11 @@
 
     // ─── Command Sender (via DataChannel) ────────────────────────────────────────
     function sendCommand(action, payload = {}) {
-      if (simulationMode) {
-        const commands = {
-          arm: { command: 'ARM' },
-          disarm: { command: 'DISARM' },
-          rtl: { command: 'RTL' },
-          land: { command: 'LAND' },
-          takeoff: { command: 'TAKEOFF', param1: Number(payload.alt) || 15 },
-          mode: { command: 'SET_MODE', mode: payload.mode },
-          pause: { command: 'PAUSE' },
-          resume: { command: 'RESUME' }
-        };
-        const command = commands[action];
-        if (!command) {
-          log('ERROR', `${action.toUpperCase()} is not supported in SITL mode`);
-          return;
-        }
-        if (!simulationSocket?.connected) {
-          log('ERROR', 'SITL companion is not connected');
-          return;
-        }
-        simulationSocket.emit('drone_command', { ...command, issued_by: 'sitl-gcs' });
-        log('INFO', `Sent SITL command: ${command.command}`);
-        return;
-      }
-
       if (dataChannel && dataChannel.readyState === 'open') {
-        const pkt = JSON.stringify({ action, payload });
-        dataChannel.send(pkt);
-        log('INFO', `Sent command: ${action.toUpperCase()}`);
+        dataChannel.send(JSON.stringify({ action, payload }));
+        log('INFO', `Sent: ${action.toUpperCase()}`);
       } else {
-        log('ERROR', `Cannot send ${action} - Data Channel not open.`);
+        log('ERROR', `Cannot send ${action} — DataChannel not open`);
       }
     }
 
@@ -1545,19 +1417,30 @@
         sendCommand('kill');
       }
     }
+    function toggleFullscreen() {
+      const box = document.getElementById('video-box');
+      if (!document.fullscreenElement) box.requestFullscreen();
+      else document.exitFullscreen();
+    }
 
     // ─── Map Initialization ───────────────────────────────────────────────────────
     const TILES = {
-      'esri-satellite': { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', attr: '&copy; Esri' },
-      'osm': { url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', attr: '&copy; OpenStreetMap' }
+      'esri-satellite': { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', attr: 'Powered by Esri &middot; Maxar, Earthstar Geographics', native: 18 },
+      'osm': { url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', attr: '&copy; OpenStreetMap', native: 19 }
     };
-    const tileConf = TILES[cfg.map] || TILES['esri-satellite'];
 
-    const flightMap = L.map('flight-map', { zoomControl: true }).setView([20, 0], 3);
-    L.tileLayer(tileConf.url, { attribution: tileConf.attr, maxZoom: 21 }).addTo(flightMap);
+    const flightMap = L.map('flight-map', { zoomControl: true }).setView([20.59, 78.96], 5);
 
-    const missionMap = L.map('mission-map', { zoomControl: true }).setView([20, 0], 3);
-    L.tileLayer(tileConf.url, { attribution: tileConf.attr, maxZoom: 21 }).addTo(missionMap);
+    const missionMap = L.map('mission-map', { zoomControl: true }).setView([20.59, 78.96], 5);
+
+    let baseLayers = [];
+    function setBaseMap() {
+      const t = TILES[cfg.map] || TILES['esri-satellite'];
+      baseLayers.forEach(l => l.remove());
+      baseLayers = [flightMap, missionMap].map(m =>
+        L.tileLayer(t.url, { attribution: t.attr, maxNativeZoom: t.native, maxZoom: 21 }).addTo(m));
+    }
+    setBaseMap();
 
     const droneIcon = L.divIcon({
       className: '',
@@ -1581,13 +1464,13 @@
     function updateUI(d, track, mavOk) {
       latestData = d;
 
-      // Update MAVLink Connectivity pill
+      // MAVLink status pill
       const mavPill = document.getElementById('p-mav');
       if (mavOk) {
-        mavPill.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot dot-green' }), ' MAVLink OK');
+        mavPill.innerHTML = '<span class="dot dot-green"></span> MAVLink OK';
         mavPill.className = 'pill pill-green';
       } else {
-        mavPill.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot dot-red' }), ' MAVLink Disconnected');
+        mavPill.innerHTML = '<span class="dot dot-red"></span> MAVLink Lost';
         mavPill.className = 'pill pill-red';
       }
 
@@ -1600,12 +1483,22 @@
       setText('v-sats', d.gps_sats != null ? d.gps_sats : '–');
       setText('v-thr', fmt(d.throttle, 0, '%'));
 
+      // WP info
+      const wpTxt = d.wp_current != null ? `#${d.wp_current}` : '–';
+      const distTxt = d.wp_dist != null ? ` / ${Math.round(d.wp_dist)}m` : '';
+      setText('v-wp', wpTxt + distTxt);
+
+      // Battery
       if (d.battery_pct != null) {
         setText('v-bat-pct', d.battery_pct + '%');
-        document.getElementById('bat-fill').style.width = Math.max(0, d.battery_pct) + '%';
+        const fill = document.getElementById('bat-fill');
+        fill.style.width = Math.max(0, d.battery_pct) + '%';
+        fill.style.background = d.battery_pct > 50 ? 'var(--green)' : d.battery_pct > 20 ? 'var(--orange)' : 'var(--red)';
         document.getElementById('p-bat').textContent = `Bat ${d.battery_pct}%`;
       }
+      if (d.battery_v != null) setText('v-bat-v', d.battery_v.toFixed(2) + 'V');
 
+      // Status pills
       if (d.gps_fix != null) document.getElementById('p-gps').textContent = `GPS Fix: ${d.gps_fix}`;
       if (d.mode) document.getElementById('p-mode').textContent = d.mode;
       if (d.armed != null) {
@@ -1613,25 +1506,36 @@
         document.getElementById('p-armed').className = d.armed ? 'pill pill-red' : 'pill pill-muted';
       }
 
+      // GPS detail panel
+      if (d.lat != null) setText('d-lat', d.lat.toFixed(7));
+      if (d.lon != null) setText('d-lon', d.lon.toFixed(7));
+      if (d.gps_fix != null) setText('d-fix', ['No fix', 'No fix', '2D Fix', '3D Fix', 'DGPS', 'RTK Float', 'RTK Fixed'][d.gps_fix] || d.gps_fix);
+      if (d.hdop != null) setText('d-hdop', d.hdop.toFixed(2));
+
+      // Map: drone marker + track
       if (d.lat && d.lon) {
         const pos = [d.lat, d.lon];
         if (!droneMkr) { droneMkr = L.marker(pos, { icon: droneIcon }).addTo(flightMap); }
         else { droneMkr.setLatLng(pos); }
-
-        if (document.getElementById('drone-icon-el') && d.heading != null) {
-          document.getElementById('drone-icon-el').style.transform = `rotate(${d.heading}deg)`;
-        }
+        const iconEl = document.getElementById('drone-icon-el');
+        if (iconEl && d.heading != null) iconEl.style.transform = `rotate(${d.heading}deg)`;
         if (!mapCentered) { flightMap.setView(pos, 17); mapCentered = true; }
         if (track && track.length > 1) trackLine.setLatLngs(track);
       }
 
-      if (d.roll != null && d.pitch != null) { drawHUD(d.roll, d.pitch, d.heading || 0); }
+      // HUD
+      if (d.roll != null && d.pitch != null) {
+        drawHUD(d.roll, d.pitch, d.heading || 0);
+        setText('h-roll', `R: ${d.roll.toFixed(1)}°`);
+        setText('h-pitch', `P: ${d.pitch.toFixed(1)}°`);
+        setText('h-yaw', `Y: ${(d.heading || 0).toFixed(0)}°`);
+      }
     }
 
     function fmt(v, dec, unit) { return v != null ? v.toFixed(dec) + unit : '–'; }
     function setText(id, val) { const e = document.getElementById(id); if (e) e.textContent = val; }
 
-    // ─── HUD Rendering ────────────────────────────────────────────────────────────
+    // ─── Artificial Horizon (HUD) ─────────────────────────────────────────────────
     const hudCanvas = document.getElementById('hud-canvas');
     const hctx = hudCanvas.getContext('2d');
     const HW = hudCanvas.width, HH = hudCanvas.height;
@@ -1674,23 +1578,20 @@
     }
     drawHUD(0, 0, 0);
 
-    // ─── Mission Logic ────────────────────────────────────────────────────────────
+    // ─── Mission Planner ──────────────────────────────────────────────────────────
     let waypoints = [];
     let drawMode = null; // 'wp' or 'poly'
     let boundaryPoints = [];
 
-    // Leaflet Render Layers
     let boundaryPolygon = L.polygon([], { color: '#a78bfa', weight: 2, fillOpacity: 0.2 }).addTo(missionMap);
     let gridLines = L.polyline([], { color: '#3dd68c', weight: 2, dashArray: '5, 5' }).addTo(missionMap);
-    let missionPath = L.polyline([], { color: '#4a9eff', weight: 3 }).addTo(missionMap); // To show actual flight path
+    let missionPath = L.polyline([], { color: '#4a9eff', weight: 3 }).addTo(missionMap);
 
     function setDrawMode(mode) {
       drawMode = (drawMode === mode) ? null : mode;
       document.getElementById('tb-wp').classList.toggle('active', drawMode === 'wp');
       document.getElementById('tb-poly').classList.toggle('active', drawMode === 'poly');
       missionMap.getContainer().style.cursor = drawMode ? 'crosshair' : '';
-
-      // Show grid‑generation panel only when polygon mode is active
       document.getElementById('ag-panel').style.display = (drawMode === 'poly') ? 'flex' : 'none';
     }
 
@@ -1703,23 +1604,18 @@
 
     missionMap.on('click', e => {
       if (!drawMode) return;
-
       if (drawMode === 'wp') {
-        // Add a new waypoint with default speed 5 m/s
         waypoints.push({ seq: waypoints.length, command: 16, lat: e.latlng.lat, lon: e.latlng.lng, alt: 15, speed: 5 });
         renderWPTable();
       } else if (drawMode === 'poly') {
         boundaryPoints.push([e.latlng.lat, e.latlng.lng]);
         boundaryPolygon.setLatLngs(boundaryPoints);
-        if (boundaryPoints.length >= 3) {
-          generateGrid();
-        }
+        if (boundaryPoints.length >= 3) generateGrid();
       }
     });
 
     function generateGrid() {
       if (boundaryPoints.length < 3) return;
-
       const spacingMeters = parseFloat(document.getElementById('grid-space').value) || 5;
       const angleDeg = parseFloat(document.getElementById('grid-angle').value) || 0;
       const altitude = parseFloat(document.getElementById('grid-alt').value) || 10;
@@ -1727,16 +1623,15 @@
       let coords = boundaryPoints.map(p => [p[1], p[0]]);
       coords.push(coords[0]);
       const poly = turf.polygon([coords]);
-
       const center = turf.centerOfMass(poly);
       const rotatedPoly = turf.transformRotate(poly, -angleDeg, { pivot: center });
       const bbox = turf.bbox(rotatedPoly);
 
       const minX = bbox[0], minY = bbox[1], maxX = bbox[2], maxY = bbox[3];
       const lines = [];
-      const spacingDegrees = spacingMeters / 111320;
+      const spacingDeg = spacingMeters / 111320;
 
-      for (let y = minY; y <= maxY; y += spacingDegrees) {
+      for (let y = minY; y <= maxY; y += spacingDeg) {
         let line = turf.lineString([[minX - 0.01, y], [maxX + 0.01, y]]);
         let intersected = turf.lineIntersect(line, rotatedPoly);
         if (intersected.features.length >= 2) {
@@ -1749,92 +1644,50 @@
 
       let gridCoords = [];
       let leftToRight = true;
-
       lines.forEach(segment => {
-        let pt1 = turf.point(segment[0]);
-        let pt2 = turf.point(segment[1]);
-
-        pt1 = turf.transformRotate(pt1, angleDeg, { pivot: center });
-        pt2 = turf.transformRotate(pt2, angleDeg, { pivot: center });
-
-        if (leftToRight) {
-          gridCoords.push([pt1.geometry.coordinates[1], pt1.geometry.coordinates[0]]);
-          gridCoords.push([pt2.geometry.coordinates[1], pt2.geometry.coordinates[0]]);
-        } else {
-          gridCoords.push([pt2.geometry.coordinates[1], pt2.geometry.coordinates[0]]);
-          gridCoords.push([pt1.geometry.coordinates[1], pt1.geometry.coordinates[0]]);
-        }
+        let pt1 = turf.transformRotate(turf.point(segment[0]), angleDeg, { pivot: center });
+        let pt2 = turf.transformRotate(turf.point(segment[1]), angleDeg, { pivot: center });
+        const c1 = [pt1.geometry.coordinates[1], pt1.geometry.coordinates[0]];
+        const c2 = [pt2.geometry.coordinates[1], pt2.geometry.coordinates[0]];
+        if (leftToRight) { gridCoords.push(c1); gridCoords.push(c2); }
+        else { gridCoords.push(c2); gridCoords.push(c1); }
         leftToRight = !leftToRight;
       });
 
       gridLines.setLatLngs(gridCoords);
-
-      waypoints = [];
-      gridCoords.forEach((coord, i) => {
-        waypoints.push({
-          seq: i, command: 16, lat: coord[0], lon: coord[1], alt: altitude, param1: 0, param2: 0
-        });
-      });
-
+      waypoints = gridCoords.map((coord, i) => ({
+        seq: i, command: 16, lat: coord[0], lon: coord[1], alt: altitude, speed: 5
+      }));
       renderWPTable();
-      log('INFO', `Generated ${waypoints.length} ag-waypoints.`);
+      log('INFO', `Generated ${waypoints.length} ag-grid waypoints`);
     }
 
-    function renderWPTable() {
-      const tbody = document.getElementById('wp-tbody');
-      tbody.replaceChildren();
+    // Waypoints also arrive from the aircraft and from imported files. Only plain
+    // numbers may reach the table markup below.
+    const num = (v, fallback = 0) => { const n = Number(v); return Number.isFinite(n) ? n : fallback; };
 
-      // Update flight path line on the map based on the waypoints
+    function renderWPTable() {
+      waypoints = waypoints.map(wp => ({
+        ...wp, lat: num(wp.lat), lon: num(wp.lon), alt: num(wp.alt, 15) || 15, speed: num(wp.speed, 5) || 5,
+      }));
+      const tbody = document.getElementById('wp-tbody');
+      tbody.innerHTML = '';
       const pathCoords = waypoints.map(wp => [wp.lat, wp.lon]);
       missionPath.setLatLngs(pathCoords);
-
-      // Auto-fit map to imported/drawn waypoints if there are any
       if (pathCoords.length > 0 && drawMode !== 'poly' && drawMode !== 'wp') {
         missionMap.fitBounds(missionPath.getBounds(), { padding: [50, 50] });
       }
-
       waypoints.forEach((wp, i) => {
-        // Built node by node rather than with innerHTML: waypoint values come
-        // from an imported mission file, and interpolating them into markup —
-        // including into inline onchange handlers — executes whatever that file
-        // contains (security audit T3 / P7).
         const tr = document.createElement('tr');
-
-        const cell = (text) => {
-          const td = document.createElement('td');
-          td.textContent = text;
-          return td;
-        };
-
-        const numCell = (value, step, width, onCommit) => {
-          const td = document.createElement('td');
-          const input = document.createElement('input');
-          input.type = 'number';
-          input.step = String(step);
-          input.value = String(value);
-          input.style.cssText = `width:${width}px; background:var(--bg); border:1px solid var(--border);`;
-          input.addEventListener('change', () => onCommit(parseFloat(input.value)));
-          td.appendChild(input);
-          return td;
-        };
-
-        tr.append(
-          cell(i),
-          cell('WP'),
-          numCell(wp.lat, 0.000001, 70, (v) => { waypoints[i].lat = v; }),
-          numCell(wp.lon, 0.000001, 70, (v) => { waypoints[i].lon = v; }),
-          numCell(wp.alt || 15, 0.1, 40, (v) => { waypoints[i].alt = v; }),
-          numCell(wp.speed || 5, 0.1, 40, (v) => { waypoints[i].speed = v; }),
-        );
-
-        const delTd = document.createElement('td');
-        const delBtn = document.createElement('button');
-        delBtn.className = 'wp-del-btn';
-        delBtn.textContent = '\u2715';
-        delBtn.addEventListener('click', () => { waypoints.splice(i, 1); renderWPTable(); });
-        delTd.appendChild(delBtn);
-        tr.appendChild(delTd);
-
+        tr.innerHTML = `
+          <td>${i}</td>
+          <td>WP</td>
+          <td><input type='number' step='0.000001' value='${wp.lat}' onchange='waypoints[${i}].lat=parseFloat(this.value)' style='width:70px;background:var(--bg);border:1px solid var(--border);'></td>
+          <td><input type='number' step='0.000001' value='${wp.lon}' onchange='waypoints[${i}].lon=parseFloat(this.value)' style='width:70px;background:var(--bg);border:1px solid var(--border);'></td>
+          <td><input type='number' step='0.1' value='${wp.alt||15}' onchange='waypoints[${i}].alt=parseFloat(this.value)' style='width:40px;background:var(--bg);border:1px solid var(--border);'></td>
+          <td><input type='number' step='0.1' value='${wp.speed||5}' onchange='waypoints[${i}].speed=parseFloat(this.value)' style='width:40px;background:var(--bg);border:1px solid var(--border);'></td>
+          <td><button class="wp-del-btn" onclick="waypoints.splice(${i},1);renderWPTable()">✕</button></td>
+        `;
         tbody.appendChild(tr);
       });
       document.getElementById('mp-status').textContent = `${waypoints.length} items`;
@@ -1845,66 +1698,40 @@
     async function startMission() {
       try {
         const res = await fetch(cfg.url + '/mission/start', { method: 'POST' });
-        if (res.ok) {
-          alert('Mission started on drone');
-          log('INFO', 'Mission start command sent');
-        } else {
-          const txt = await res.text();
-          alert('Failed to start mission: ' + txt);
-          log('ERROR', 'Mission start failed: ' + txt);
-        }
-      } catch (e) {
-        alert('Start mission error: ' + e.message);
-        log('ERROR', 'Start mission exception: ' + e.message);
-      }
+        if (res.ok) { log('INFO', 'Mission start sent'); }
+        else { log('ERROR', 'Mission start failed: ' + await res.text()); }
+      } catch (e) { log('ERROR', 'Mission start error: ' + e.message); }
     }
 
     async function uploadMission() {
-      if (waypoints.length === 0) {
-        alert('No waypoints to upload! Add waypoints first.');
-        return;
-      }
-
-      // Build waypoint list in the format the backend expects
+      if (waypoints.length === 0) { alert('No waypoints to upload!'); return; }
       const uploadWps = waypoints.map((wp, i) => ({
-        seq: i,
-        command: wp.command || 16,     // MAV_CMD_NAV_WAYPOINT
-        frame: wp.frame || 3,          // MAV_FRAME_GLOBAL_RELATIVE_ALT_INT
-        lat: wp.lat,
-        lon: wp.lon,
-        alt: wp.alt || 15,
-        param1: wp.param1 || 0,
-        param2: wp.param2 || 0,
-        param3: wp.param3 || 0,
-        param4: wp.param4 || 0,
+        seq: i, command: wp.command || 16, frame: 3,
+        lat: wp.lat, lon: wp.lon, alt: wp.alt || 15,
+        param1: wp.param1 || 0, param2: wp.param2 || 0,
+        param3: wp.param3 || 0, param4: wp.param4 || 0,
         autocontinue: true,
       }));
-
-      log('INFO', `Uploading ${uploadWps.length} waypoints to drone...`);
-      document.getElementById('mission-log').textContent = 'Uploading mission to drone...';
-
+      log('INFO', `Uploading ${uploadWps.length} waypoints...`);
+      document.getElementById('mission-log').textContent = 'Uploading...';
       try {
         const res = await fetch(cfg.url + '/mission/upload', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ waypoints: uploadWps })
         });
-
         if (res.ok) {
-          const data = await res.json();
-          alert(`Mission uploaded successfully! (${data.uploaded || uploadWps.length} waypoints)`);
-          log('INFO', `Successfully uploaded ${data.uploaded || uploadWps.length} waypoints to drone`);
-          document.getElementById('mission-log').textContent = `Upload complete — ${uploadWps.length} waypoints sent`;
+          const d = await res.json();
+          log('INFO', `Uploaded ${d.uploaded || uploadWps.length} waypoints`);
+          document.getElementById('mission-log').textContent = `Uploaded — ${uploadWps.length} waypoints`;
         } else {
           const txt = await res.text();
-          alert('Failed to upload mission: ' + txt);
-          log('ERROR', 'Mission upload failed: ' + txt);
-          document.getElementById('mission-log').textContent = 'Upload failed — check console';
+          log('ERROR', 'Upload failed: ' + txt);
+          document.getElementById('mission-log').textContent = 'Upload failed';
         }
       } catch (e) {
-        alert('Upload error: ' + e.message);
-        log('ERROR', 'Upload exception: ' + e.message);
-        document.getElementById('mission-log').textContent = 'Upload error — ' + e.message;
+        log('ERROR', 'Upload error: ' + e.message);
+        document.getElementById('mission-log').textContent = 'Upload error';
       }
     }
 
@@ -1913,101 +1740,64 @@
         const res = await fetch(cfg.url + '/mission/download');
         const d = await res.json();
         if (res.ok && d.waypoints) {
-          waypoints = d.waypoints;
+          waypoints = d.waypoints.map((wp, i) => ({ ...wp, seq: i, speed: 5 }));
           renderWPTable();
-          log('INFO', `Downloaded ${waypoints.length} waypoints from drone`);
+          log('INFO', `Downloaded ${waypoints.length} waypoints`);
         } else {
-          alert('Download returned no waypoints');
-          log('WARN', 'Download returned empty payload');
+          log('WARN', 'Download returned no waypoints');
         }
-      } catch (e) {
-        alert('Download failed: ' + e.message);
-        log('ERROR', 'Download exception: ' + e.message);
-      }
+      } catch (e) { log('ERROR', 'Download error: ' + e.message); }
     }
 
-
-    // ─── FILE IMPORT & EXPORT ────────────────────────────────────────────────────
-
-    // Download .waypoints to PC
+    // ─── File Import / Export (QGC WPL 110) ──────────────────────────────────────
     function exportWaypointsFile() {
       if (waypoints.length === 0) { alert('No waypoints to export!'); return; }
-
-      let wpl = "QGC WPL 110\n";
+      let wpl = 'QGC WPL 110\n';
       waypoints.forEach((wp, i) => {
-        // Current WP logic (0th is current), Coordinate Frame 3 = relative alt
-        const isCurrent = (i === 0) ? 1 : 0;
-        const frame = 3;
-        const cmd = wp.command || 16;
-        const p1 = wp.param1 || 0;
-        const p2 = wp.param2 || 0;
-
-        // FORMAT: <INDEX> <CURRENT WP> <COORD FRAME> <COMMAND> <PARAM1> <PARAM2> <PARAM3> <PARAM4> <LAT> <LON> <ALT> <AUTOCONTINUE>
-        wpl += `${i}\t${isCurrent}\t${frame}\t${cmd}\t${p1}\t${p2}\t0\t0\t${wp.lat.toFixed(7)}\t${wp.lon.toFixed(7)}\t${wp.alt.toFixed(2)}\t1\n`;
+        const isCurrent = i === 0 ? 1 : 0;
+        wpl += `${i}\t${isCurrent}\t3\t${wp.command || 16}\t${wp.param1 || 0}\t${wp.param2 || 0}\t0\t0\t${wp.lat.toFixed(7)}\t${wp.lon.toFixed(7)}\t${wp.alt.toFixed(2)}\t1\n`;
       });
-
-      const blob = new Blob([wpl], { type: 'text/plain' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'mission.waypoints';
+      const a = Object.assign(document.createElement('a'), {
+        href: URL.createObjectURL(new Blob([wpl], { type: 'text/plain' })),
+        download: 'mission.waypoints'
+      });
       a.click();
-      URL.revokeObjectURL(url);
-      log('INFO', 'Mission exported to PC as .waypoints file');
+      log('INFO', 'Mission exported as .waypoints file');
     }
 
-    // Upload .waypoints from PC
-    function triggerImport() {
-      document.getElementById('file-import').click();
-    }
+    function triggerImport() { document.getElementById('file-import').click(); }
 
     function handleFileImport(e) {
       const file = e.target.files[0];
       if (!file) return;
-
       const reader = new FileReader();
       reader.onload = (event) => {
         const lines = event.target.result.split('\n');
-
-        if (!lines[0].includes("QGC WPL")) {
-          alert("Invalid waypoints file format. Missing QGC WPL header.");
-          return;
-        }
-
-        waypoints = []; // clear current
-
+        if (!lines[0].includes('QGC WPL')) { alert('Invalid waypoints file.'); return; }
+        waypoints = [];
         for (let i = 1; i < lines.length; i++) {
-          const parts = lines[i].trim().split(/\s+/); // Split by tabs or spaces
-          if (parts.length < 12) continue; // Skip invalid or empty lines
-
+          const p = lines[i].trim().split(/\s+/);
+          if (p.length < 12) continue;
           waypoints.push({
-            seq: parseInt(parts[0]),
-            command: parseInt(parts[3]),
-            param1: parseFloat(parts[4]),
-            param2: parseFloat(parts[5]),
-            lat: parseFloat(parts[8]),
-            lon: parseFloat(parts[9]),
-            alt: parseFloat(parts[10])
+            seq: parseInt(p[0]), command: parseInt(p[3]),
+            param1: parseFloat(p[4]), param2: parseFloat(p[5]),
+            lat: parseFloat(p[8]), lon: parseFloat(p[9]),
+            alt: parseFloat(p[10]), speed: 5
           });
         }
-
-        // Clear drawing artifacts since we loaded a raw file
         boundaryPoints = [];
         boundaryPolygon.setLatLngs([]);
         gridLines.setLatLngs([]);
-
         renderWPTable();
-        log('INFO', `Loaded ${waypoints.length} waypoints from file: ${file.name}`);
+        log('INFO', `Loaded ${waypoints.length} waypoints from ${file.name}`);
       };
-
       reader.readAsText(file);
-      e.target.value = ''; // Reset the input so you can select the same file again if needed
+      e.target.value = '';
     }
 
-    // ─── INIT ────────────────────────────────────────────────────────────────────
-    if (simulationMode) connectSimulationSocket();
-    else connectWebRTC();
-
+    // ─── Init ─────────────────────────────────────────────────────────────────────
+    log('INFO', `Connecting to: ${cfg.url}`);
+    connectWebRTC();
   </script>
 </body>
 

@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
@@ -6,8 +7,9 @@ import {
   IndianRupee, Info,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { rulesApi, type DroneRules, type PricingRules } from '@/api/chemicals'
+import { rulesApi, type DroneRules } from '@/api/chemicals'
 import { supabaseErrorMsg } from '@/api/supabase'
+import { formatDateTimeIST } from '@/utils/format'
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -16,8 +18,8 @@ function num(v: number | string | null | undefined, fallback = 0): number {
   return x == null || !Number.isFinite(x) ? fallback : x
 }
 
-const money = (v: number) =>
-  `₹${v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+/** Job size used to explain how often the drone comes back to refill. */
+const EXAMPLE_ACRES = 5
 
 interface RulesForm {
   spray_altitude_m: string
@@ -38,15 +40,6 @@ interface RulesForm {
   max_distance_from_base_m: string
   daylight_only: boolean
   require_operator_launch_approval: boolean
-}
-
-interface PricingForm {
-  price_per_acre: string
-  min_charge: string
-  min_billable_acres: string
-  chemical_markup_pct: string
-  travel_charge_per_km: string
-  gst_percent: string
 }
 
 function rulesToForm(r: DroneRules): RulesForm {
@@ -70,18 +63,6 @@ function rulesToForm(r: DroneRules): RulesForm {
     max_distance_from_base_m: s(r.max_distance_from_base_m),
     daylight_only: r.daylight_only,
     require_operator_launch_approval: r.require_operator_launch_approval,
-  }
-}
-
-function pricingToForm(p: PricingRules): PricingForm {
-  const s = (v: number | string) => String(num(v))
-  return {
-    price_per_acre: s(p.price_per_acre),
-    min_charge: s(p.min_charge),
-    min_billable_acres: s(p.min_billable_acres),
-    chemical_markup_pct: s(p.chemical_markup_pct),
-    travel_charge_per_km: s(p.travel_charge_per_km),
-    gst_percent: s(p.gst_percent),
   }
 }
 
@@ -124,24 +105,6 @@ function validateRules(f: RulesForm): string | null {
   for (const [key, label] of [['min_battery_pct_takeoff', 'Minimum battery to take off'], ['rtl_battery_pct', 'Return-to-launch battery']] as const) {
     const v = Number(f[key])
     if (!Number.isInteger(v)) return `${label} must be a whole percentage.`
-  }
-  return null
-}
-
-function validatePricing(f: PricingForm): string | null {
-  const fields: [keyof PricingForm, string, number, number][] = [
-    ['price_per_acre', 'Price per acre', 0, 1_000_000],
-    ['min_charge', 'Minimum charge', 0, 1_000_000],
-    ['min_billable_acres', 'Minimum billable acres', 0, 10_000],
-    ['chemical_markup_pct', 'Chemical markup', 0, 500],
-    ['travel_charge_per_km', 'Travel charge per km', 0, 100_000],
-    ['gst_percent', 'GST', 0, 100],
-  ]
-  for (const [key, label, min, max] of fields) {
-    const raw = String(f[key])
-    const v = Number(raw)
-    if (raw.trim() === '' || !Number.isFinite(v)) return `${label} must be a number.`
-    if (v < min || v > max) return `${label} of ${v} is outside the allowed range ${min} – ${max}.`
   }
   return null
 }
@@ -189,22 +152,14 @@ function Field({
 export default function DroneRulesPage() {
   const qc = useQueryClient()
   const [rulesProblem, setRulesProblem] = useState<string | null>(null)
-  const [pricingProblem, setPricingProblem] = useState<string | null>(null)
-  const [exampleAcres, setExampleAcres] = useState('5')
 
   const {
     data: rules, isLoading: rulesLoading, isError: rulesIsError, error: rulesError, refetch: refetchRules,
   } = useQuery({ queryKey: ['drone-rules'], queryFn: rulesApi.get })
 
-  const {
-    data: pricing, isLoading: pricingLoading, isError: pricingIsError, error: pricingError,
-  } = useQuery({ queryKey: ['pricing-rules'], queryFn: rulesApi.getPricing })
-
   const rulesForm = useForm<RulesForm>()
-  const pricingForm = useForm<PricingForm>()
 
   useEffect(() => { if (rules) rulesForm.reset(rulesToForm(rules)) }, [rules])
-  useEffect(() => { if (pricing) pricingForm.reset(pricingToForm(pricing)) }, [pricing])
 
   const saveRules = useMutation({
     mutationFn: (patch: Partial<DroneRules>) => {
@@ -219,23 +174,6 @@ export default function DroneRulesPage() {
     onError: (err: unknown) => {
       const msg = supabaseErrorMsg(err, 'The database refused the save')
       setRulesProblem(msg)
-      toast.error(msg)
-    },
-  })
-
-  const savePricing = useMutation({
-    mutationFn: (patch: Partial<PricingRules>) => {
-      if (!pricing) throw new Error('No global pricing_rules row to update')
-      return rulesApi.savePricing(pricing.pricing_id, patch)
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['pricing-rules'] })
-      setPricingProblem(null)
-      toast.success('Pricing saved')
-    },
-    onError: (err: unknown) => {
-      const msg = supabaseErrorMsg(err, 'The database refused the save')
-      setPricingProblem(msg)
       toast.error(msg)
     },
   })
@@ -266,20 +204,6 @@ export default function DroneRulesPage() {
     })
   }
 
-  const onSavePricing = (f: PricingForm) => {
-    const problem = validatePricing(f)
-    if (problem) { setPricingProblem(problem); toast.error('Fix the highlighted figure first'); return }
-    setPricingProblem(null)
-    savePricing.mutate({
-      price_per_acre: Number(f.price_per_acre),
-      min_charge: Number(f.min_charge),
-      min_billable_acres: Number(f.min_billable_acres),
-      chemical_markup_pct: Number(f.chemical_markup_pct),
-      travel_charge_per_km: Number(f.travel_charge_per_km),
-      gst_percent: Number(f.gst_percent),
-    })
-  }
-
   /* ---- live derived figures -------------------------------------------- */
 
   const w = rulesForm.watch()
@@ -291,24 +215,11 @@ export default function DroneRulesPage() {
     : 0
   const effectiveSwath = num(w.swath_width_m) * (1 - num(w.swath_overlap_pct) / 100)
 
-  const p = pricingForm.watch()
-  const acres = Math.max(0, num(exampleAcres))
-  const billable = Math.max(acres, num(p.min_billable_acres))
-  const service = Math.max(billable * num(p.price_per_acre), num(p.min_charge))
-  /* Illustrative chemical line: one litre per acre of a ₹420/L herbicide, the
-     seeded Glyphosate rate, so the markup has something to act on. */
-  const CHEM_L_PER_ACRE = 1
-  const CHEM_PRICE_PER_L = 420
-  const chemicalBase = acres * CHEM_L_PER_ACRE * CHEM_PRICE_PER_L
-  const chemical = chemicalBase * (1 + num(p.chemical_markup_pct) / 100)
-  const subtotal = service + chemical
-  const gst = subtotal * num(p.gst_percent) / 100
-  const total = subtotal + gst
-  const tankfuls = acresPerTank > 0 ? Math.max(1, Math.ceil(acres / acresPerTank)) : 1
+  const tankfuls = acresPerTank > 0 ? Math.max(1, Math.ceil(EXAMPLE_ACRES / acresPerTank)) : 1
 
   /* ---- states ----------------------------------------------------------- */
 
-  if (rulesLoading || pricingLoading) return (
+  if (rulesLoading) return (
     <div className="flex justify-center py-20"><Loader2 size={24} className="animate-spin text-brand-500" /></div>
   )
 
@@ -350,7 +261,7 @@ export default function DroneRulesPage() {
           flight already in the air.
         </p>
         <p className="text-xs text-gray-400 mt-1">
-          Last updated {new Date(rules.updated_at).toLocaleString()} · rule_id {rules.rule_id} · scope {rules.scope}
+          Last updated {formatDateTimeIST(rules.updated_at)}
         </p>
       </div>
 
@@ -441,7 +352,7 @@ export default function DroneRulesPage() {
           </div>
           <p className="text-xs text-gray-500 bg-neutral-50 border border-neutral-200 rounded-xl p-3">
             One tankful covers <span className="font-mono">{acresPerTank.toFixed(2)} acres</span>, so a{' '}
-            {acres || 0}-acre job needs <span className="font-mono">{tankfuls}</span> tankful
+            {EXAMPLE_ACRES}-acre job needs <span className="font-mono">{tankfuls}</span> tankful
             {tankfuls > 1 ? 's' : ''} and <span className="font-mono">{Math.max(0, tankfuls - 1)}</span> return
             trip{tankfuls - 1 === 1 ? '' : 's'} to the station, each one re-dosed and re-verified.
           </p>
@@ -511,150 +422,13 @@ export default function DroneRulesPage() {
         </div>
       </form>
 
-      {/* ------------------------------------------------------------ pricing */}
-
-      <div className="pt-2">
-        <h2 className="text-xl font-bold text-gray-900">Pricing</h2>
-        <p className="text-sm text-gray-500 mt-1">
-          What a booking costs. The quote the farmer sees is computed by the{' '}
-          <span className="font-mono text-xs">quote_spray_job</span> function in the database from
-          exactly these numbers.
-        </p>
-      </div>
-
-      {pricingIsError && (
-        <div className="card border-rose-200 bg-rose-50/50 py-4">
-          <p className="font-semibold text-rose-900 text-sm">Could not load pricing</p>
-          <p className="text-sm text-rose-700 mt-1">{supabaseErrorMsg(pricingError, 'Unknown error')}</p>
-        </div>
-      )}
-
-      {!pricingIsError && !pricing && (
-        <div className="card text-center py-10">
-          <IndianRupee size={24} className="mx-auto mb-3 text-neutral-300" />
-          <p className="font-medium text-gray-700">No global pricing row</p>
-          <p className="text-sm text-gray-500 mt-1">
-            Nothing in <span className="font-mono text-xs">pricing_rules</span> has scope 'global',
-            so bookings cannot be quoted.
-          </p>
-        </div>
-      )}
-
-      {pricing && (
-        <>
-          {pricingProblem && (
-            <div className="card border-rose-200 bg-rose-50/60 py-4">
-              <div className="flex items-start gap-3 text-sm">
-                <AlertTriangle size={16} className="text-rose-600 mt-0.5 shrink-0" />
-                <div>
-                  <p className="font-semibold text-rose-900">Not saved</p>
-                  <p className="text-rose-700">{pricingProblem}</p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <form onSubmit={pricingForm.handleSubmit(onSavePricing)} className="space-y-5">
-            <Section icon={IndianRupee} title="Rates and charges" hint="All amounts in rupees.">
-              <div className="grid sm:grid-cols-3 gap-4">
-                <Field label="Price per acre" unit="₹ / acre" hint="The headline service rate.">
-                  <input {...pricingForm.register('price_per_acre')} type="number" step="0.01" className={inputCls} />
-                </Field>
-                <Field label="Minimum charge" unit="₹" hint="Floor on the service cost, however small the field.">
-                  <input {...pricingForm.register('min_charge')} type="number" step="0.01" className={inputCls} />
-                </Field>
-                <Field label="Minimum billable acres" unit="acres" hint="Small fields are billed as at least this area.">
-                  <input {...pricingForm.register('min_billable_acres')} type="number" step="0.01" className={inputCls} />
-                </Field>
-                <Field label="Chemical markup" unit="%" hint="Added on top of the chemical's price per litre.">
-                  <input {...pricingForm.register('chemical_markup_pct')} type="number" step="0.01" className={inputCls} />
-                </Field>
-                <Field label="Travel charge per km" unit="₹ / km" hint="Stored for billing; see the note below.">
-                  <input {...pricingForm.register('travel_charge_per_km')} type="number" step="0.01" className={inputCls} />
-                </Field>
-                <Field label="GST" unit="%" hint="Applied to service plus chemicals.">
-                  <input {...pricingForm.register('gst_percent')} type="number" step="0.01" className={inputCls} />
-                </Field>
-              </div>
-              <p className="text-xs text-gray-500 bg-neutral-50 border border-neutral-200 rounded-xl p-3">
-                <span className="font-medium text-gray-700">Note on travel charge:</span> the
-                quote function does not currently add it — it computes service + chemicals + GST
-                only. Setting a value here stores it for billing but will not change a farmer's
-                quote until the quote function uses it.
-              </p>
-            </Section>
-
-            {/* Worked example */}
-            <div className="card bg-neutral-50 border-neutral-200 space-y-4">
-              <div className="flex items-start justify-between gap-4 flex-wrap">
-                <div>
-                  <h3 className="font-semibold text-gray-900">Worked example</h3>
-                  <p className="text-xs text-gray-500">
-                    Recalculates as you type, with the same arithmetic the database uses.
-                    Chemicals are illustrated as {CHEM_L_PER_ACRE} L/acre at {money(CHEM_PRICE_PER_L)}/L.
-                  </p>
-                </div>
-                <div className="w-32">
-                  <label className="block text-xs font-medium text-gray-500 mb-1">Job size (acres)</label>
-                  <input className="input font-mono" type="number" step="0.1" min="0"
-                    value={exampleAcres} onChange={(e) => setExampleAcres(e.target.value)} />
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl border border-neutral-200 divide-y divide-neutral-100 text-sm">
-                {[
-                  ['Field area', `${acres.toFixed(2)} acres`, ''],
-                  ['Billable area', `${billable.toFixed(2)} acres`,
-                    billable > acres ? `lifted to the ${num(p.min_billable_acres)}-acre minimum` : 'actual area'],
-                  ['Service', money(service),
-                    billable * num(p.price_per_acre) < num(p.min_charge)
-                      ? `minimum charge applied (${billable.toFixed(2)} × ${money(num(p.price_per_acre))} = ${money(billable * num(p.price_per_acre))})`
-                      : `${billable.toFixed(2)} acres × ${money(num(p.price_per_acre))}`],
-                  ['Chemicals', money(chemical),
-                    num(p.chemical_markup_pct) > 0
-                      ? `${money(chemicalBase)} + ${num(p.chemical_markup_pct)}% markup`
-                      : 'at cost, no markup'],
-                  ['Subtotal', money(subtotal), 'service + chemicals'],
-                  [`GST at ${num(p.gst_percent)}%`, money(gst), ''],
-                ].map(([label, value, note]) => (
-                  <div key={label} className="flex items-baseline justify-between gap-4 px-4 py-2.5">
-                    <span className="text-gray-600">{label}</span>
-                    <span className="text-right">
-                      <span className="font-mono text-gray-900">{value}</span>
-                      {note && <span className="block text-[11px] text-gray-400">{note}</span>}
-                    </span>
-                  </div>
-                ))}
-                <div className="flex items-baseline justify-between gap-4 px-4 py-3 bg-neutral-50 rounded-b-xl">
-                  <span className="font-semibold text-gray-900">Total the farmer pays</span>
-                  <span className="font-mono font-bold text-lg text-gray-900">{money(total)}</span>
-                </div>
-              </div>
-
-              <p className="text-xs text-gray-500">
-                At {num(w.spray_rate_l_per_acre)} L/acre this job sprays{' '}
-                <span className="font-mono">{(acres * num(w.spray_rate_l_per_acre)).toFixed(1)} L</span> of
-                mix, which is {tankfuls} tankful{tankfuls > 1 ? 's' : ''} of the{' '}
-                {num(w.tank_capacity_l)} L tank — every refill re-verified on both factors before the
-                drone goes back out.
-              </p>
-            </div>
-
-            <div className="flex justify-end">
-              <button type="submit" disabled={savePricing.isPending} className="btn-primary flex items-center gap-2">
-                {savePricing.isPending
-                  ? <><Loader2 size={15} className="animate-spin" /> Saving…</>
-                  : <><Save size={15} /> Save pricing</>}
-              </button>
-            </div>
-          </form>
-        </>
-      )}
-
-      <p className="text-xs text-gray-400">
-        Only Admin accounts may write these two tables; a refusal from row-level security or from a
-        CHECK constraint is shown above exactly as the database worded it.
-      </p>
+      <Link to="/admin/prices" className="card flex items-center gap-3 hover:shadow-md transition-shadow">
+        <IndianRupee size={18} className="text-neutral-500 shrink-0" aria-hidden />
+        <span className="text-sm text-neutral-700">
+          <span className="block font-semibold text-neutral-900">Looking for prices?</span>
+          Price per acre, chemicals, GST and minimums are now on the Prices page.
+        </span>
+      </Link>
     </div>
   )
 }

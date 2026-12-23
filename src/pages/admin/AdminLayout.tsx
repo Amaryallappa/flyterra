@@ -2,12 +2,13 @@ import { NavLink, useNavigate, Link } from 'react-router-dom'
 import {
   LayoutDashboard, Radio, Cpu, Battery, Users, HardHat, LogOut, Menu, X, Settings2,
   BookOpen, Tractor, Film, FlaskConical, Gauge, ShieldCheck, SlidersHorizontal,
-  Layers, Bell, Activity, ArrowUpRight,
+  Layers, Bell, Activity, ArrowUpRight, ClipboardList, IndianRupee, Map, Plane,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '@/contexts/AuthContext'
 import { PageOutlet } from '@/components/PageOutlet'
+import { usePageTitle } from '@/hooks/usePageTitle'
 import { notificationsApi, subscribeNotifications } from '@/api/notifications'
 
 const nav = [
@@ -18,6 +19,7 @@ const nav = [
   { to: '/admin/drones',       icon: Cpu,             label: 'Drones' },
   { to: '/admin/batteries',    icon: Battery,         label: 'Batteries' },
   { to: '/admin/chemicals',    icon: FlaskConical,    label: 'Chemicals' },
+  { to: '/admin/prices',       icon: IndianRupee,     label: 'Prices' },
   { to: '/admin/tanks',        icon: Gauge,           label: 'Station Tanks' },
   { to: '/admin/verification', icon: ShieldCheck,     label: 'Dose Verification' },
   { to: '/admin/drone-rules',  icon: SlidersHorizontal, label: 'Drone Rules' },
@@ -34,6 +36,9 @@ const nav = [
 const crossRole = [
   { to: '/farmer',   label: 'Farmer area',   icon: Tractor },
   { to: '/operator', label: 'Operator area', icon: HardHat },
+  { to: '/operator/drones', label: 'Drone telemetry', icon: Plane },
+  { to: '/operator/jobs',   label: 'Launch jobs',     icon: ClipboardList },
+  { to: '/operator/fields', label: 'Verify fields',   icon: Map },
 ]
 
 function useUnreadCount() {
@@ -69,6 +74,7 @@ export default function AdminLayout() {
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const unread = useUnreadCount()
+  const title = usePageTitle(nav, 'Admin')
 
   return (
     <div className="flex h-screen bg-gray-50 overflow-hidden">
@@ -81,7 +87,7 @@ export default function AdminLayout() {
         <div className="h-16 flex items-center gap-3 px-6 border-b border-gray-100">
           <img src="/hecterra logo.svg" alt="HecTerra" className="h-9 w-auto object-contain" />
           <span className="font-bold text-gray-900 tracking-wider text-base">HecTerra</span>
-          <button onClick={() => setOpen(false)} className="ml-auto lg:hidden text-gray-400"><X size={18} /></button>
+          <button onClick={() => setOpen(false)} aria-label="Close menu" className="ml-auto lg:hidden text-gray-400"><X size={18} /></button>
         </div>
         <div className="px-4 py-3 mx-3 mt-3 bg-neutral-100 rounded-lg">
           <p className="text-xs text-neutral-500 font-medium">Admin Account</p>
@@ -104,7 +110,7 @@ export default function AdminLayout() {
           ))}
 
           <p className="text-[10px] font-bold uppercase tracking-wide text-neutral-400 px-3 pt-5 pb-1">
-            Act as another role
+            Farmer and operator work
           </p>
           {crossRole.map(({ to, label, icon: Icon }) => (
             <Link key={to} to={to} onClick={() => setOpen(false)}
@@ -124,8 +130,8 @@ export default function AdminLayout() {
       {open && <div className="fixed inset-0 bg-black/50 z-40 lg:hidden" onClick={() => setOpen(false)} />}
       <div className="flex-1 flex flex-col min-w-0">
         <header className="h-16 bg-white border-b flex items-center gap-3 px-4 lg:px-6">
-          <button onClick={() => setOpen(true)} className="lg:hidden text-gray-500 mr-1"><Menu size={22} /></button>
-          <span className="font-semibold text-gray-700">Admin Dashboard</span>
+          <button onClick={() => setOpen(true)} aria-label="Open menu" className="lg:hidden text-gray-500 mr-1"><Menu size={22} /></button>
+          <span className="font-semibold text-gray-700 truncate">{title}</span>
           <div className="flex-1" />
           <Link to="/admin/stations" title="Live station consoles"
             className="hidden sm:flex items-center gap-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-900">

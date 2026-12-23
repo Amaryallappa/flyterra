@@ -4,6 +4,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
+import { usePageTitle } from '@/hooks/usePageTitle'
 import { PageOutlet } from '@/components/PageOutlet'
 
 const nav = [
@@ -18,6 +19,7 @@ export default function FarmerLayout() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const title = usePageTitle(nav, 'Farmer')
 
   const handleLogout = () => { logout(); navigate('/') }
 
@@ -34,7 +36,7 @@ export default function FarmerLayout() {
         <div className="h-16 flex items-center gap-3 px-6 border-b border-gray-100">
           <img src="/hecterra logo.svg" alt="HecTerra" className="h-9 w-auto object-contain" />
           <span className="font-bold text-gray-900 tracking-wider text-base">HecTerra</span>
-          <button onClick={() => setSidebarOpen(false)} className="ml-auto lg:hidden text-gray-400">
+          <button onClick={() => setSidebarOpen(false)} aria-label="Close menu" className="ml-auto lg:hidden text-gray-400">
             <X size={18} />
           </button>
         </div>
@@ -79,11 +81,12 @@ export default function FarmerLayout() {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top bar */}
         <header className="h-16 bg-white border-b border-gray-100 flex items-center gap-4 px-4 lg:px-6 flex-shrink-0">
-          <button onClick={() => setSidebarOpen(true)} className="lg:hidden text-gray-500 hover:text-gray-700">
+          <button onClick={() => setSidebarOpen(true)} aria-label="Open menu" className="lg:hidden text-gray-500 hover:text-gray-700">
             <Menu size={22} />
           </button>
+          <span className="font-semibold text-gray-700 truncate">{title}</span>
           <div className="flex-1" />
-          <div className="text-sm text-gray-500">
+          <div className="hidden sm:block text-sm text-gray-500">
             Welcome, <span className="font-medium text-gray-900">{user?.full_name ?? user?.username}</span>
           </div>
         </header>

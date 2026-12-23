@@ -72,7 +72,7 @@ export default function AdminDashboard() {
             <span className="text-sm font-medium">Active Operations</span>
           </div>
           <p className="text-4xl font-extrabold">{data.active_operations}</p>
-          <p className="text-green-300 text-xs mt-1">Drones in flight right now</p>
+          <p className="text-green-300 text-xs mt-1">Started and not finished yet</p>
         </div>
         <div className="card bg-blue-900 text-white">
           <div className="flex items-center gap-2 mb-2">
@@ -80,7 +80,7 @@ export default function AdminDashboard() {
             <span className="text-sm font-medium">In-Progress Bookings</span>
           </div>
           <p className="text-4xl font-extrabold">{data.in_progress_bookings}</p>
-          <p className="text-blue-300 text-xs mt-1">Currently being executed</p>
+          <p className="text-blue-300 text-xs mt-1">Started and not marked completed</p>
         </div>
       </div>
 

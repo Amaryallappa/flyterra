@@ -225,7 +225,7 @@ export function stationPhaseLabel(
   tanks: StationTank[],
   waterCapacityL?: number | null,
 ): { title: string; detail: string | null } {
-  if (!state) return { title: 'No state reported', detail: 'This station has never written a state row.' }
+  if (!state) return { title: 'Nothing reported yet', detail: null }
   const raw = (state.phase ?? '').trim()
   const key = raw.toLowerCase().replace(/[\s-]+/g, '_')
   const pumps = activePumps(state.pumps_active)

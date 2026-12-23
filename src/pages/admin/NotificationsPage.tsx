@@ -17,6 +17,7 @@ import {
 } from '@/api/notifications'
 import { useAuth } from '@/contexts/AuthContext'
 import { supabaseErrorMsg } from '@/api/supabase'
+import { formatDateTimeIST } from '@/utils/format'
 
 function kindBadge(kind: AppNotification['kind']) {
   if (kind === 'Coverage_Request') return <span className="badge-orange">{kindLabel(kind)}</span>
@@ -120,7 +121,7 @@ export default function NotificationsPage() {
                 </div>
                 {n.body && <p className="text-sm text-neutral-500 mt-1 whitespace-pre-line">{n.body}</p>}
                 <div className="flex flex-wrap items-center gap-3 mt-2">
-                  <span className="text-[11px] text-neutral-400">{new Date(n.created_at).toLocaleString()}</span>
+                  <span className="text-[11px] text-neutral-400">{formatDateTimeIST(n.created_at)}</span>
                   {n.field_id != null && (
                     <Link to={`/admin/coverage?field=${n.field_id}`}
                       className="text-[11px] font-semibold text-neutral-700 hover:text-neutral-900 flex items-center gap-1">

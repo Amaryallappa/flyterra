@@ -7,12 +7,11 @@ import { Cpu, Plus, Trash2, Edit2, X, Monitor } from 'lucide-react'
 import toast from 'react-hot-toast'
 import DroneDetailPanel, { buildGcsUrl } from '@/components/DroneDetailPanel'
 import { EmptyState, ErrorState, IconButton, Table, TableSkeleton } from '@/components/ui'
-import { formatINR } from '@/utils/format'
 
 interface Drone {
   drone_id: number; drone_serial_no: string; status: string
   station_id: number | null; operation_type: string
-  price_per_acre: number; minutes_per_acre: number; active_date: string
+  minutes_per_acre: number; active_date: string
   drone_companion_url: string | null
   drone_live_video_url: string | null
   base_setup_time_mins: number
@@ -24,7 +23,7 @@ interface Drone {
 
 const NEW_DRONE = {
   drone_serial_no: '', active_date: '', station_id: '', drone_companion_url: '', drone_live_video_url: '',
-  minutes_per_acre: 8, price_per_acre: 250, operation_type: 'Spray', base_setup_time_mins: 15,
+  minutes_per_acre: 8, operation_type: 'Spray', base_setup_time_mins: 15,
   max_acres_per_tank: 2.5, station_refill_time_mins: 5, daily_start_time: '06:00', daily_end_time: '18:00',
 }
 
@@ -73,7 +72,6 @@ export default function DronesPage() {
 
       // Coerce numeric fields
       if (cleaned.minutes_per_acre !== undefined) cleaned.minutes_per_acre = Number(cleaned.minutes_per_acre)
-      if (cleaned.price_per_acre !== undefined) cleaned.price_per_acre = Number(cleaned.price_per_acre)
       if (cleaned.base_setup_time_mins !== undefined) cleaned.base_setup_time_mins = Number(cleaned.base_setup_time_mins)
       if (cleaned.station_refill_time_mins !== undefined) cleaned.station_refill_time_mins = Number(cleaned.station_refill_time_mins)
       if (cleaned.max_acres_per_tank !== undefined) cleaned.max_acres_per_tank = Number(cleaned.max_acres_per_tank)
@@ -102,7 +100,6 @@ export default function DronesPage() {
       drone_companion_url: d.drone_companion_url ?? '',
       drone_live_video_url: d.drone_live_video_url ?? '',
       minutes_per_acre: d.minutes_per_acre,
-      price_per_acre: d.price_per_acre,
       operation_type: d.operation_type,
       base_setup_time_mins: d.base_setup_time_mins,
       max_acres_per_tank: d.max_acres_per_tank,
@@ -159,15 +156,9 @@ export default function DronesPage() {
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Min/Acre</label>
-                  <input {...register('minutes_per_acre')} type="number" className="input" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Price/Acre (₹)</label>
-                  <input {...register('price_per_acre')} type="number" step="0.01" className="input" />
-                </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Min/Acre</label>
+                <input {...register('minutes_per_acre')} type="number" className="input" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -259,7 +250,7 @@ export default function DronesPage() {
                   {statusBadge(d.status)}
                 </span>
                 <span className="block text-xs text-gray-600 mt-0.5">
-                  {stationName(d.station_id) ?? 'No station'} · {d.operation_type} · {formatINR(d.price_per_acre)} per acre
+                  {stationName(d.station_id) ?? 'No station'} · {d.operation_type}
                 </span>
               </button>
               {actions(d)}
@@ -273,7 +264,6 @@ export default function DronesPage() {
                   <Table.HeaderCell sticky>Serial No</Table.HeaderCell>
                   <Table.HeaderCell>Station</Table.HeaderCell>
                   <Table.HeaderCell>Type</Table.HeaderCell>
-                  <Table.HeaderCell>Price/Acre</Table.HeaderCell>
                   <Table.HeaderCell>Status</Table.HeaderCell>
                   <Table.HeaderCell><span className="sr-only">Actions</span></Table.HeaderCell>
                 </tr>
@@ -288,7 +278,6 @@ export default function DronesPage() {
                     <Table.Cell sticky><button className="font-medium">{d.drone_serial_no}</button></Table.Cell>
                     <Table.Cell>{stationName(d.station_id) ?? '—'}</Table.Cell>
                     <Table.Cell>{d.operation_type}</Table.Cell>
-                    <Table.Cell>{formatINR(d.price_per_acre)}</Table.Cell>
                     <Table.Cell>{statusBadge(d.status)}</Table.Cell>
                     <Table.Cell>{actions(d)}</Table.Cell>
                   </Table.Row>

@@ -5,6 +5,7 @@ node_modules/
 dist/
 build/
 .netlify/
+*.tsbuildinfo
 
 # env files
 .env

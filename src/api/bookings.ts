@@ -3,6 +3,7 @@
  */
 import { fetchFunction } from './functions'
 import { supabase } from './supabase'
+import type { Quote } from './chemicals'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -15,14 +16,12 @@ export interface TReqBreakdown {
   refill_time_mins: number
   total_mins:       number
   total_hours:      string
-  price_per_acre:   number
 }
 
 export interface SlotResponse {
   date:            string
   t_req_breakdown: TReqBreakdown
   available_slots: string[]
-  total_cost:      number
   drone_id:        number
   station_id:      number
   /** Which base station the job was priced against. Present since coverage. */
@@ -65,6 +64,15 @@ export class SlotUnavailableError extends Error {
   }
 }
 
+/** The price moved between showing it and paying. Nothing was charged; `quote`
+ *  is the new price, which the farmer has to accept. */
+export class PriceChangedError extends Error {
+  constructor(detail: string, readonly quote: Quote) {
+    super(detail)
+    this.name = 'PriceChangedError'
+  }
+}
+
 export interface CartridgeConfig {
   cartridge_1_ml_per_acre: number
   cartridge_2_ml_per_acre: number
@@ -79,6 +87,10 @@ export interface BookingCreatePayload {
   scheduled_start:  string
   drone_id:         number
   station_id:       number
+  /** What to spray and how much. The server works out volumes and prices. */
+  chemicals:        Array<{ chemical_id: number; ml_per_acre: number }>
+  /** The total the farmer was shown. The server refuses if it has changed. */
+  quoted_total_paise: number
 }
 
 export interface RazorpayOrder {
@@ -116,6 +128,8 @@ export interface BookingDetail {
   actual_end:      string | null
   total_cost:      number
   price_per_acre:  number
+  /** The quote that was paid. Null on bookings made before full pricing. */
+  price_breakdown: Quote | null
   total_acres:     number
   notes:           string | null
   created_at:      string
@@ -176,6 +190,7 @@ export const bookingsApi = {
       },
     })
     const json = await res.json()
+    if (json.reason === 'price_changed' && json.quote) throw new PriceChangedError(json.detail, json.quote)
     if (!res.ok) throw new Error(json.detail || 'Failed to create booking')
     return json
   },
@@ -227,7 +242,7 @@ export const bookingsApi = {
       .from('bookings')
       .select(`
         booking_id, service_status, scheduled_start, scheduled_end,
-        actual_start, actual_end, total_cost, notes, created_at,
+        actual_start, actual_end, total_cost, price_breakdown, notes, created_at,
         booking_fields(spray_order, fields(field_id, field_name, area_acres)),
         drones(drone_serial_no, price_per_acre, minutes_per_acre, base_setup_time_mins, station_refill_time_mins),
         base_stations(station_serial_no, price_per_acre, minutes_per_acre, base_setup_time_mins, station_refill_time_mins),

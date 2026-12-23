@@ -7,6 +7,7 @@ import toast from 'react-hot-toast'
 import { adminApi } from '@/api/admin'
 import { tanksApi, chemicalsApi, type StationTank, type Chemical } from '@/api/chemicals'
 import { supabaseErrorMsg } from '@/api/supabase'
+import { formatDateTimeIST } from '@/utils/format'
 
 interface Station {
   station_id: number
@@ -24,7 +25,7 @@ function num(v: number | string | null | undefined, fallback = 0): number {
 
 const litres = (ml: number | string | null | undefined) => (num(ml) / 1000).toFixed(1)
 
-const stamp = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'never')
+const stamp = (iso: string | null) => (iso ? formatDateTimeIST(iso) : 'never')
 
 const daysSince = (iso: string | null): number | null => {
   if (!iso) return null

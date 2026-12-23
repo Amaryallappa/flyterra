@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { fieldsApi, Field, isBookable, notBookableReason } from '@/api/fields'
 import { listStationCoverage } from '@/api/coverage'
 import { Plus, Trash2, MapPin, CheckCircle2, Clock, Radio, AlertTriangle } from 'lucide-react'
+import { CardListSkeleton, ErrorState } from '@/components/ui'
+import { apiErrorMsg } from '@/api/client'
 import toast from 'react-hot-toast'
 
 function VerificationBadge({ isVerified }: { isVerified: boolean }) {
@@ -42,7 +44,7 @@ function CoverageBadge({ field, stationName }: { field: Field; stationName: stri
 
 export default function FieldsPage() {
   const qc = useQueryClient()
-  const { data: fields = [], isLoading } = useQuery({ queryKey: ['fields'], queryFn: fieldsApi.list })
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ['fields'], queryFn: fieldsApi.list })
 
   // Only to put a serial number on the badge — the coverage decision itself is
   // already stored on the field.
@@ -57,10 +59,16 @@ export default function FieldsPage() {
   const del = useMutation({
     mutationFn: (id: number) => fieldsApi.delete(id),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['fields'] }); toast.success('Field deleted') },
-    onError:   () => toast.error('Failed to delete field'),
+    onError:   (err) => toast.error(apiErrorMsg(err, 'Could not delete the field')),
   })
 
-  if (isLoading) return <div className="flex items-center justify-center h-48"><div className="animate-spin h-8 w-8 border-4 border-brand-500 border-t-transparent rounded-full" /></div>
+  if (isLoading) return <CardListSkeleton />
+  if (!data) return (
+    <div className="card">
+      <ErrorState title="We could not load your fields" error={error} onRetry={() => refetch()} />
+    </div>
+  )
+  const fields = data
 
   const awaitingCoverage = fields.filter((f) => f.coverage_status === 'Outside_Coverage')
 
@@ -120,6 +128,7 @@ export default function FieldsPage() {
                     </div>
                   </div>
                   <button
+                    aria-label={`Delete ${f.field_name}`}
                     onClick={() => {
                       if (confirm('Delete this field?')) del.mutate(f.field_id)
                     }}

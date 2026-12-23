@@ -17,7 +17,9 @@ import { useMemo, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { operatorApi } from '@/api/operator'
 import { rulesApi, type DroneRules } from '@/api/chemicals'
-import { MapContainer, TileLayer, Polygon, Polyline, Marker, Popup } from 'react-leaflet'
+import { MapContainer, Polygon, Polyline, Marker, Popup } from 'react-leaflet'
+import { CardListSkeleton, ErrorState } from '@/components/ui'
+import { SatelliteTiles } from '@/components/SatelliteTiles'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import {
@@ -301,7 +303,7 @@ function MissionPlanner({
                    boundary.reduce((s, c) => s + c[1], 0) / boundary.length]
                 : [20.5937, 78.9629]}
               zoom={16} style={{ height: '100%', width: '100%' }} zoomControl={false}>
-              <TileLayer url="https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}" attribution="Google Satellite" />
+              <SatelliteTiles />
               <Polygon positions={boundary} pathOptions={{ color: '#22c55e', weight: 2, fillOpacity: 0.08 }} />
               {built.plan.worked_boundary.length > 2 && (
                 <Polygon positions={built.plan.worked_boundary}
@@ -447,7 +449,7 @@ function FieldCard({ field, verified, stations }: {
           {coords.length > 2 && (
             <div className="relative h-60 w-full overflow-hidden rounded-xl border border-gray-100">
               <MapContainer center={center} zoom={15} style={{ height: '100%', width: '100%' }} zoomControl={false}>
-                <TileLayer url="https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}" attribution="Google Satellite" />
+                <SatelliteTiles />
                 <Polygon positions={coords} color="#22c55e" weight={3} fillOpacity={0.2}>
                   <Popup>{field.field_name}</Popup>
                 </Polygon>
@@ -547,12 +549,12 @@ function FieldCard({ field, verified, stations }: {
 
 export default function FieldVerifyPage() {
   const [tab, setTab] = useState<'pending' | 'verified'>('pending')
-  const { data: pending = [],  isLoading: lP } = useQuery({ queryKey: ['op-pending'],  queryFn: operatorApi.listPendingFields })
-  const { data: verified = [], isLoading: lV } = useQuery({ queryKey: ['op-verified'], queryFn: operatorApi.listVerifiedFields })
+  const pendingQ  = useQuery({ queryKey: ['op-pending'],  queryFn: operatorApi.listPendingFields })
+  const verifiedQ = useQuery({ queryKey: ['op-verified'], queryFn: operatorApi.listVerifiedFields })
   const { data: stations = [] } = useQuery({ queryKey: ['op-stations'], queryFn: operatorApi.listStations })
 
-  const fields = tab === 'pending' ? pending : verified
-  const loading = tab === 'pending' ? lP : lV
+  const current = tab === 'pending' ? pendingQ : verifiedQ
+  const fields = current.data ?? []
 
   return (
     <div className="space-y-6">
@@ -570,13 +572,17 @@ export default function FieldVerifyPage() {
             className={`px-4 py-1.5 rounded-lg text-sm font-medium capitalize border transition-all ${
               tab === t ? 'bg-blue-600 text-white border-blue-600 shadow-sm' : 'bg-white border-gray-200 text-gray-600 hover:border-blue-300'
             }`}>
-            {t} ({t === 'pending' ? pending.length : verified.length})
+            {t} ({(t === 'pending' ? pendingQ : verifiedQ).data?.length ?? '…'})
           </button>
         ))}
       </div>
 
-      {loading ? (
-        <div className="flex justify-center py-12"><Loader2 size={24} className="animate-spin text-blue-500" /></div>
+      {current.isLoading ? (
+        <CardListSkeleton />
+      ) : !current.data ? (
+        <div className="card">
+          <ErrorState title="We could not load the fields" error={current.error} onRetry={() => current.refetch()} />
+        </div>
       ) : fields.length === 0 ? (
         <div className="card text-center py-16 text-gray-400">No {tab} fields found</div>
       ) : (
