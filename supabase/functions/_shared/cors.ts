@@ -2,8 +2,9 @@
  * CORS for the HecTerra Edge Functions.
  *
  * The browser calls these functions directly, so the site's own address must be
- * listed here. The origin is echoed back only when it is one of ours. A new
- * domain (a Netlify preview, for example) has to be added before it can work.
+ * listed here. The origin is echoed back only when it is one of ours: the
+ * listed addresses, plus this project's own Netlify site and its deploy
+ * previews (only the site's owner can publish under those names).
  */
 
 export const ALLOWED_ORIGINS: readonly string[] = [
@@ -24,8 +25,11 @@ export const ALLOWED_ORIGINS: readonly string[] = [
  *  added because supabase-js sends them. */
 const ALLOW_HEADERS = 'Content-Type, Authorization, apikey, x-client-info, x-requested-with'
 
+/** flyterra.netlify.app and its previews, e.g. 6b2c…--flyterra.netlify.app */
+const NETLIFY_SITE = /^https:\/\/([a-z0-9-]+--)?flyterra\.netlify\.app$/
+
 export function isAllowedOrigin(origin: string | null): boolean {
-  return !!origin && ALLOWED_ORIGINS.includes(origin)
+  return !!origin && (ALLOWED_ORIGINS.includes(origin) || NETLIFY_SITE.test(origin))
 }
 
 /**
