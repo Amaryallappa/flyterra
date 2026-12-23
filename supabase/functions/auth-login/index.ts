@@ -1,6 +1,5 @@
 /**
  * POST /functions/v1/auth-login        [verify_jwt: false — public by design]
- * (was POST /api/auth-login → netlify/functions/auth-login.ts)
  *
  * Signs in via Supabase Auth and returns session + account role.
  *
@@ -19,9 +18,6 @@
  * limiting and lockout; the service key is used only to read the role of the
  * user who just proved their password. No branch of this function can be
  * reached without a correct password.
- *
- * Ported from Netlify unchanged except for the Edge wrapper,
- * SUPABASE_SERVICE_ROLE_KEY and origin-restricted CORS.
  */
 import { serveNetlify, type NetlifyEvent } from '../_shared/netlify_shim.ts'
 import { anonClient, serviceClient } from '../_shared/auth.ts'

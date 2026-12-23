@@ -1,53 +1,24 @@
 /**
  * GET /functions/v1/booking-slots?field_ids=1,2&date=YYYY-MM-DD
- * (was GET /api/booking-slots → netlify/functions/booking-slots.ts)
  *
  * Slot availability and the quote for a set of fields on one day.
  *
- * Ported from Netlify unchanged except for:
- *   - the Deno/Edge wrapper (see _shared/netlify_shim.ts),
- *   - SUPABASE_SERVICE_KEY → SUPABASE_SERVICE_ROLE_KEY (platform-injected),
- *   - CORS restricted to our own origins instead of `*`,
- *   - authentication: the caller must be signed in, and a farmer may only ask
- *     about their own fields. On Netlify this endpoint was wide open — anyone
- *     could enumerate field ids and read back acreage, pricing and the
- *     station's working calendar.
+ * The caller must be signed in, and a farmer may only ask about their own fields.
  *
- * The response shape is unchanged: available_slots, t_req_mins,
+ * Response: available_slots, t_req_mins,
  * t_req_breakdown, total_cost, drone_id, station_id, coverage.
  */
 import { serveNetlify, type NetlifyEvent } from '../_shared/netlify_shim.ts'
 import { assertFieldsVisibleTo, denied, getCaller, json, serviceClient } from '../_shared/auth.ts'
+import { fieldsOutOfRange, jobTime, opParams as operatingParams, type OpParams } from '../_shared/booking.ts'
 
 const supabase = serviceClient()
 
 const corsHeaders: Record<string, string> = {}
 
-// ── T_req formula (User Provided) ──────────────────────────────────────────────
-// T_req = (A_total * R) + T_setup + (N_refills * T_station)
-
-function calculateTReq(totalAcres: number, drone: DroneRow) {
-  const areaPerRefill = drone.area_per_refill || 10
-
-  // Calculate refills with 0.1 acre tolerance
-  // If remainder is <= 0.1, we don't count an extra refill trip.
-  let nRefills = Math.floor(totalAcres / areaPerRefill)
-  if (totalAcres % areaPerRefill <= 0.1) {
-    nRefills -= 1
-  }
-  if (nRefills < 0) nRefills = 0
-
-  const sprayTime = totalAcres * drone.minutes_per_acre
-  const setupTime = drone.base_setup_time_mins // Setup is only once per booking
-  const refillTime = nRefills * drone.station_refill_time_mins
-
-  const totalMins = sprayTime + setupTime + refillTime
-  return { totalMins, nRefills, sprayTime, refillTime, setupTime }
-}
-
 function findAvailableSlots(
   targetDate: string,
-  drone: DroneRow,
+  drone: OpParams,
   existingBookings: Array<{ scheduled_start: string; scheduled_end: string }>,
   tReqMins: number,
   slotIntervalMins = 30,
@@ -128,18 +99,6 @@ function findAvailableSlots(
   return slots
 }
 
-type DroneRow = {
-  drone_id: number
-  minutes_per_acre: number
-  base_setup_time_mins: number
-  max_acres_per_tank: number
-  station_refill_time_mins: number
-  area_per_refill: number
-  daily_start_time: string
-  daily_end_time: string
-  price_per_acre: number
-}
-
 // ── Handler ───────────────────────────────────────────────────────────────────
 
 /** A field nobody serves has no station, so there is no calendar to offer and
@@ -206,7 +165,13 @@ export const handler = async (event: NetlifyEvent) => {
   // ── Coverage gate ───────────────────────────────────────────────────────
   // A field is only schedulable once a base station has taken it on. The
   // BEFORE INSERT trigger on `fields` decides that; we only report it here.
+  // The label alone is not enough: a field must also be close enough to fly to.
+  const tooFar = await fieldsOutOfRange(supabase, fieldIds)
+  if (!tooFar) return json(500, { detail: 'We could not check the distance to the base station. Please try again.' })
+  const far = new Set(tooFar.map(r => Number(r.field_id)))
+
   const uncovered: UncoveredField[] = (fields as any[])
+    .map(f => (far.has(Number(f.field_id)) && f.coverage_status === 'Covered' ? { ...f, coverage_status: 'Outside_Coverage' } : f))
     .filter(f => f.coverage_status !== 'Covered' || !f.station_id)
     .map(f => ({
       field_id: Number(f.field_id),
@@ -291,8 +256,7 @@ export const handler = async (event: NetlifyEvent) => {
   if (stationStatus !== 'Active') return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ detail: `Base Station is ${stationStatus}` }) }
 
   // Every active drone at this station, not just one. A station with three
-  // drones can fly three jobs at once; offering slots from a single drone while
-  // blocking them against the whole station's bookings sold a third of capacity.
+  // drones can fly three jobs at once.
   const { data: droneRows, error: droneErr } = await supabase
     .from('drones')
     .select('*')
@@ -324,20 +288,10 @@ export const handler = async (event: NetlifyEvent) => {
     .gt('scheduled_end',   dayStart)
     .lt('scheduled_start', dayEnd)
 
-  // Operational Params (Prefer station, fallback to drone if needed)
-  const opParams = {
-    minutes_per_acre:         Number(station?.minutes_per_acre ?? drone.minutes_per_acre),
-    station_refill_time_mins: Number(station?.station_refill_time_mins ?? drone.station_refill_time_mins),
-    base_setup_time_mins:     Number(station?.base_setup_time_mins ?? drone.base_setup_time_mins),
-    price_per_acre:           Number(station?.price_per_acre ?? drone.price_per_acre),
-    daily_start_time:         station?.daily_start_time ?? drone.daily_start_time,
-    daily_end_time:           station?.daily_end_time ?? drone.daily_end_time,
-    area_per_refill:          Number(station?.area_per_refill ?? drone.area_per_refill ?? 10),
-    max_acres_per_tank:       Number(drone.max_acres_per_tank), // still from drone hardware
-  }
+  const opParams = operatingParams(station, drone)
 
   // 6. Calculate Duration and find Slots
-  const { totalMins, nRefills, sprayTime, refillTime, setupTime } = calculateTReq(totalAcres, opParams as any)
+  const { totalMins, nRefills, sprayTime, refillTime, setupTime } = jobTime(totalAcres, opParams)
   // A slot is offered when AT LEAST ONE drone is free for it, and it is tagged
   // with the lowest-numbered drone that is. Each drone is tested only against
   // its OWN bookings; a booking with no drone_id recorded is treated as

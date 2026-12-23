@@ -1,41 +1,14 @@
 /**
- * POST /functions/v1/auth-register     [verify_jwt: false — public by design]
- * (was POST /api/auth-register → netlify/functions/auth-register.ts)
+ * POST /functions/v1/auth-register     [verify_jwt: false, public by design]
  *
- * Self-service sign-up. Creates a Supabase Auth user; handle_new_user() creates
- * the `accounts` and `farmers` rows from app_metadata.
+ * Self-service sign-up. Creates a Supabase Auth user; the handle_new_user()
+ * trigger creates the `accounts` and `farmers` rows.
  *
  * Body: { email, password, username, full_name, mobile_number, address? }
  *
- * PRIVILEGE ESCALATION THIS FIXES — finding C6 / patch P4 of
- * docs/SECURITY_AUDIT.md.
- *
- * On Netlify this endpoint took `role: 'Farmer' | 'Operator'` from the request
- * body of an *unauthenticated* caller and created the user with the service
- * key. Anyone who could reach the URL could mint themselves an Operator
- * account — and operator-actions, operations-launch and the operator dashboards
- * all trust `accounts.role === 'Operator'`. So a stranger could verify fields,
- * complete and abort other people's bookings, and launch drone missions.
- *
- * The role parameter is gone. It is not read, not validated, not forwarded:
- * this endpoint creates Farmers and nothing else, with `app_metadata.role`
- * hardcoded — the only source handle_new_user() trusts since migration
- * `security_block_self_assigned_roles_at_signup`, and one a client cannot set.
- * A body that still carries `role: 'Admin'` is ignored, not refused, so an old
- * client keeps working and gets a Farmer.
- *
- * Operators and admins are created only through admin-users, which requires an
- * Admin caller and sets app_metadata.role itself.
- *
- * ALSO FIXED: the Netlify version `insert`ed into `accounts` after
- * handle_new_user() had already inserted the same row, so every call hit a
- * duplicate-key error, rolled the auth user back and answered 500 — the
- * endpoint could not create anybody. Those duplicate inserts are gone; the
- * trigger owns both rows. What remains is a check that the trigger really did
- * its work, with the rollback kept around that.
- *
- * Why verify_jwt must stay false: a farmer signing themselves up has no JWT.
- * Note the live UI signs up through /register; this is kept for the older flow.
+ * Creates Farmers only. The role is fixed here and never read from the request;
+ * operators and admins are made through admin-users. The live sign-up page uses
+ * /register; this one is kept for older clients.
  */
 import { serveNetlify, type NetlifyEvent } from '../_shared/netlify_shim.ts'
 import { serviceClient } from '../_shared/auth.ts'

@@ -1,6 +1,5 @@
 /**
  * POST /functions/v1/register          [verify_jwt: false — public by design]
- * (was POST /api/register → netlify/functions/register.ts)
  *
  * Self-service farmer sign-up. This is the one the live site uses
  * (src/pages/public/RegisterPage.tsx), and a signed-out visitor has no JWT to
@@ -11,11 +10,6 @@
  * `app_metadata` (migration `security_block_self_assigned_roles_at_signup`),
  * which a client cannot set. The only thing an anonymous caller can create is
  * a Farmer.
- *
- * Ported from Netlify unchanged except for the Edge wrapper,
- * SUPABASE_SERVICE_ROLE_KEY, origin-restricted CORS, and `app_metadata.role`
- * now being set explicitly to 'Farmer' (it was already the trigger's default;
- * stating it keeps the intent on the page).
  */
 import { serveNetlify, type NetlifyEvent } from '../_shared/netlify_shim.ts'
 import { serviceClient } from '../_shared/auth.ts'

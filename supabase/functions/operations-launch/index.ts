@@ -1,9 +1,8 @@
 /**
  * POST /functions/v1/operations-launch
- * (was POST /api/operations-launch → netlify/functions/operations-launch.ts)
  *
- * Confirms a booking and creates operation rows for each field.
- * Called by the operator when they are ready to start the mission.
+ * Starts a booking: creates one queued operation per field.
+ * Operator or Admin only.
  *
  * Body: { booking_id }
  *
@@ -12,16 +11,8 @@
  *   operations rows → one per booking_field (Queued)
  *   bookings.actual_start → now
  *
- * Supabase Realtime then notifies:
- *   - Web dashboards (operations table subscription)
- *   - Base station (polls GET /rest/v1/operations?station_id=eq.X&status=eq.Queued)
- *
- * WHAT CHANGED FROM THE NETLIFY VERSION
- * This endpoint had no authentication of any kind. Anyone who knew the URL
- * could launch any booking's operations — send a drone out, flip a stranger's
- * booking to In_Progress — by POSTing a booking_id. It is now operator-or-admin
- * only (checked in code, on top of verify_jwt at the gateway), and it answers
- * CORS from our origins only.
+ * Supabase Realtime then tells the dashboards, and the base station picks the
+ * queued work up.
  */
 import { serveNetlify, type NetlifyEvent } from '../_shared/netlify_shim.ts'
 import { json, requireOperator, serviceClient } from '../_shared/auth.ts'

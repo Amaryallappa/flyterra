@@ -1,6 +1,5 @@
 /**
  * POST /functions/v1/admin-assets
- * (was POST /api/admin-assets → netlify/functions/admin-assets.ts)
  *
  * Admin-only service-role endpoint for asset & booking management.
  *
@@ -10,15 +9,12 @@
  *   create_battery / update_battery / delete_battery
  *   cancel_booking / hold_booking   / release_booking
  *   update_wallet  (update farmer wallet balance)
- *   update_razorpay (update razorpay settings)
+ *   payment_status (are the Razorpay secrets set; never their values)
  *   update_field_station (assign field to station)
- *
- * Ported from Netlify unchanged except for the Edge wrapper,
- * SUPABASE_SERVICE_ROLE_KEY and origin-restricted CORS. The admin check was
- * already here and is kept; it now also refuses a deactivated admin account.
  */
 import { serveNetlify, type NetlifyEvent } from '../_shared/netlify_shim.ts'
 import { requireAdmin, serviceClient } from '../_shared/auth.ts'
+import { razorpayKeys, razorpayMode, webhookSecret } from '../_shared/razorpay.ts'
 
 const corsHeaders: Record<string, string> = { 'Content-Type': 'application/json' }
 
@@ -34,7 +30,6 @@ export const handler = async (event: NetlifyEvent) => {
   if (!admin) {
     return { statusCode: 403, headers: corsHeaders, body: JSON.stringify({ error: 'Forbidden — Admin only' }) }
   }
-  const adminId = admin.id
 
   let body: Record<string, unknown>
   try {
@@ -190,27 +185,23 @@ export const handler = async (event: NetlifyEvent) => {
     return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ success: true, new_balance }) }
   }
 
-  // ── RAZORPAY SETTINGS ──────────────────────────────────────────────────────
-  if (action === 'update_razorpay') {
-    const { key_id, key_secret } = body as { key_id?: string; key_secret?: string }
-
-    const updates: Promise<unknown>[] = []
-    if (key_id !== undefined) {
-      updates.push(
-        supabase.from('system_settings')
-          .update({ value: key_id, updated_by: adminId, updated_at: new Date().toISOString() })
-          .eq('key', 'razorpay_key_id') as unknown as Promise<unknown>,
-      )
+  // ── PAYMENT SETUP STATUS ───────────────────────────────────────────────────
+  // Says whether the keys are in place. Never returns any part of a secret.
+  if (action === 'payment_status') {
+    const keys = await razorpayKeys(supabase)
+    const { count } = await supabase
+      .from('booking_intents').select('razorpay_order_id', { count: 'exact', head: true }).eq('status', 'needs_attention')
+    return {
+      statusCode: 200,
+      headers: corsHeaders,
+      body: JSON.stringify({
+        configured: !!keys,
+        source: keys?.source ?? null,
+        mode: keys ? razorpayMode(keys.keyId) : null,
+        webhook_configured: !!webhookSecret(),
+        payments_needing_attention: count ?? 0,
+      }),
     }
-    if (key_secret !== undefined) {
-      updates.push(
-        supabase.from('system_settings')
-          .update({ value: key_secret, updated_by: adminId, updated_at: new Date().toISOString() })
-          .eq('key', 'razorpay_key_secret') as unknown as Promise<unknown>,
-      )
-    }
-    await Promise.all(updates)
-    return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ success: true }) }
   }
 
   // ── FIELD STATION ASSIGNMENT ───────────────────────────────────────────────

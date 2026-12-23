@@ -1,94 +1,25 @@
 /**
  * POST /functions/v1/booking-create
- * (was POST /api/booking-create → netlify/functions/booking-create.ts)
  *
- * Validates a time slot and returns the quote + a Razorpay order. Nothing is
- * written to the database here; booking-verify-payment does that once the money
- * has moved.
+ * Checks a slot, prices the job and opens a Razorpay order. No booking is made
+ * here. What was quoted is stored in `booking_intents`, and the booking is built
+ * from that once the payment is proven (booking-verify-payment, razorpay-webhook).
  *
  * Body: {
- *   farmer_id, drone_id, station_id, date (YYYY-MM-DD),
- *   scheduled_start (ISO), field_ids: number[],
- *   spray_order: number[],        // must match field_ids length
- *   cartridge_config: {           // optional
- *     c1_ml_per_acre, c2_ml_per_acre, c3_ml_per_acre, c4_ml_per_acre, c5_ml_per_acre
- *   }
+ *   station_id, drone_id, scheduled_start ("YYYY-MM-DDTHH:mm:ss", India time),
+ *   field_ids: number[],
+ *   chemicals?: { chemical_id, ml_per_acre }[],
+ *   cartridge_config?: { c1_ml_per_acre ... c5_ml_per_acre },
+ *   farmer_id?                      // staff only, when quoting for a customer
  * }
- *
  * Response: { temp_ref_id, scheduled_start, scheduled_end, total_cost, razorpay }
- *
- * Ported from Netlify unchanged except for: the Edge wrapper,
- * SUPABASE_SERVICE_ROLE_KEY, origin-restricted CORS, `Buffer.from(...)` →
- * `btoa(...)` (Node → Web API), and the authentication below. On Netlify the
- * `farmer_id` in the body was accepted without proof and the field ids were
- * never checked against the caller.
  */
 import { serveNetlify, type NetlifyEvent } from '../_shared/netlify_shim.ts'
 import { assertFieldsVisibleTo, denied, getCaller, isStaff, json, serviceClient } from '../_shared/auth.ts'
+import { fieldsOutOfRange, jobEnd, jobTime, opParams, parseIst, withinWorkingDay } from '../_shared/booking.ts'
+import { razorpayApi, razorpayKeys } from '../_shared/razorpay.ts'
 
 const supabase = serviceClient()
-
-function calculateTReqMins(
-  totalAcres: number,
-  params: { minutes_per_acre: number; base_setup_time_mins: number; station_refill_time_mins: number; area_per_refill: number },
-): { totalMins: number; nRefills: number; sprayTime: number; refillTime: number; setupTime: number } {
-  const areaPerRefill = params.area_per_refill || 10
-
-  let nRefills = Math.floor(totalAcres / areaPerRefill)
-  if (totalAcres % areaPerRefill <= 0.1) {
-    nRefills -= 1
-  }
-  if (nRefills < 0) nRefills = 0
-
-  const sprayTime = totalAcres * params.minutes_per_acre
-  const setupTime = params.base_setup_time_mins
-  const refillTime = nRefills * params.station_refill_time_mins
-
-  return {
-    totalMins: sprayTime + setupTime + refillTime,
-    nRefills,
-    sprayTime,
-    refillTime,
-    setupTime
-  }
-}
-
-function calculateEndTime(
-  start: Date,
-  tReqMins: number,
-  dailyStart: string,
-  dailyEnd: string
-): Date {
-  const [sH, sM] = dailyStart.split(':').map(Number)
-  const [eH, eM] = dailyEnd.split(':').map(Number)
-
-  let current = new Date(start)
-  let remainingMins = tReqMins
-
-  while (remainingMins > 0) {
-    const dayEnd = new Date(current)
-    dayEnd.setHours(eH, eM, 0, 0)
-
-    // If current is after dayEnd (e.g. started late), move to next day start
-    if (current >= dayEnd) {
-      current.setDate(current.getDate() + 1)
-      current.setHours(sH, sM, 0, 0)
-      continue
-    }
-
-    const availableToday = (dayEnd.getTime() - current.getTime()) / 60000
-    if (remainingMins <= availableToday) {
-      return new Date(current.getTime() + remainingMins * 60000)
-    } else {
-      remainingMins -= availableToday
-      current.setDate(current.getDate() + 1)
-      current.setHours(sH, sM, 0, 0)
-    }
-  }
-  return current
-}
-
-const corsHeaders: Record<string, string> = {}
 
 type CoverageRow = {
   field_id: number
@@ -103,16 +34,11 @@ type CoverageRow = {
 /**
  * Refuse anything the coverage rules do not allow. Returns a response to send
  * back, or null when the fields are fine to book.
- *
- * The same three questions are asked again in booking-verify-payment, after
- * the money has moved — the client is never the authority on which station
- * serves a field, and the answer can change between quote and payment if an
- * admin narrows a station in the meantime.
  */
 async function assertCoverage(fields: CoverageRow[], claimedStationId: number) {
   const reject = (statusCode: number, payload: Record<string, unknown>) => ({
     statusCode,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
 
@@ -129,6 +55,21 @@ async function assertCoverage(fields: CoverageRow[], claimedStationId: number) {
       nearest_station: f.nearest_station_id,
       distance_m: f.distance_to_station_m,
       uncovered_fields: uncovered.map((u) => ({ field_id: u.field_id, field_name: u.field_name ?? null, coverage_status: u.coverage_status })),
+    })
+  }
+
+  // ... and be close enough to fly to, measured now rather than read off a label
+  const tooFar = await fieldsOutOfRange(supabase, fields.map((f) => Number(f.field_id)))
+  if (!tooFar) return reject(500, { detail: 'We could not check the distance to the base station. Please try again.' })
+  if (tooFar.length) {
+    const far = tooFar[0]
+    const f = fields.find((x) => Number(x.field_id) === Number(far.field_id))!
+    return reject(409, {
+      detail: `"${f.field_name ?? `Field #${f.field_id}`}" is too far from its base station for a drone to reach, so it cannot be scheduled.`,
+      coverage_status: 'Outside_Coverage',
+      reason: 'too_far',
+      nearest_station: f.nearest_station_id,
+      distance_m: far.distance_m,
     })
   }
 
@@ -174,217 +115,149 @@ async function assertCoverage(fields: CoverageRow[], claimedStationId: number) {
 }
 
 export const handler = async (event: NetlifyEvent) => {
-  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: corsHeaders }
-  if (event.httpMethod !== 'POST') {
-    return { statusCode: 405, headers: corsHeaders, body: JSON.stringify({ detail: 'Method not allowed' }) }
-  }
+  if (event.httpMethod !== 'POST') return json(405, { detail: 'Method not allowed' })
 
   const caller = await getCaller(event.headers['authorization'])
-  if (!caller) return json(401, { detail: 'Sign in to create a booking' }, corsHeaders)
-  if (!caller.isActive) return json(403, { detail: 'Account is inactive' }, corsHeaders)
+  if (!caller) return json(401, { detail: 'Sign in to create a booking' })
+  if (!caller.isActive) return json(403, { detail: 'Account is inactive' })
 
-  let body: {
-    farmer_id: string
-    drone_id: number
-    station_id: number
-    date: string
-    scheduled_start: string
-    field_ids: number[]
-    spray_order?: number[]
-    cartridge_config?: {
-      c1_ml_per_acre?: number; c2_ml_per_acre?: number; c3_ml_per_acre?: number
-      c4_ml_per_acre?: number; c5_ml_per_acre?: number
-    }
-  }
-
+  let body: Record<string, any>
   try {
     body = JSON.parse(event.body ?? '{}')
   } catch {
-    return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ detail: 'Invalid JSON' }) }
+    return json(400, { detail: 'Invalid JSON' })
   }
 
-  const { farmer_id, drone_id, station_id, scheduled_start, field_ids, spray_order, cartridge_config } = body
-
-  if (!drone_id || !station_id || !scheduled_start || !field_ids?.length) {
-    return { statusCode: 422, headers: corsHeaders, body: JSON.stringify({ detail: 'Missing required fields' }) }
+  const droneId = Number(body.drone_id)
+  const stationId = Number(body.station_id)
+  const fieldIds = [...new Set((Array.isArray(body.field_ids) ? body.field_ids : []).map(Number))] as number[]
+  if (!droneId || !stationId || !body.scheduled_start || !fieldIds.length || !fieldIds.every(Number.isSafeInteger)) {
+    return json(422, { detail: 'Missing required fields' })
   }
 
-  // ── Whose booking (patch P3) ─────────────────────────────────────────────
-  // `farmer_id` arrives in the body. For a farmer it is ignored outright — the
-  // only identity that counts is the one on the token. Staff may name a farmer,
-  // because quoting on a customer's behalf is their job.
-  // Non-staff are pinned to their own id; staff are scoped to the farmer they
-  // name, or left unscoped when they name nobody.
-  const scopeFarmerId: string | null = isStaff(caller)
-    ? (farmer_id ? String(farmer_id) : null)
-    : caller.id
+  // A farmer is always the person on the token. Staff may quote for a customer.
+  const ownership = await assertFieldsVisibleTo(supabase, caller, fieldIds)
+  if (ownership) return denied(ownership)
+  const scopeFarmerId = isStaff(caller) ? (body.farmer_id ? String(body.farmer_id) : null) : caller.id
 
-  // Only the caller's own fields. The ownership check answers plainly, and the
-  // lookups below are additionally scoped, so no later message can name a field
-  // that is not theirs.
-  const ownership = await assertFieldsVisibleTo(supabase, caller, field_ids.map(Number))
-  if (ownership) return denied(ownership, corsHeaders)
-
-  // 1. Fetch drone and station config
-  const { data: droneData } = await supabase
-    .from('drones')
-    .select('*, base_stations(*)')
-    .eq('drone_id', drone_id)
-    .eq('status', 'Active')
-    .single()
-
-  if (!droneData) {
-    return { statusCode: 404, headers: corsHeaders, body: JSON.stringify({ detail: 'Drone not found or inactive' }) }
+  const { data: drone } = await supabase
+    .from('drones').select('*, base_stations(*)').eq('drone_id', droneId).eq('status', 'Active').maybeSingle()
+  if (!drone) return json(404, { detail: 'Drone not found or inactive' })
+  if (Number(drone.station_id) !== stationId) {
+    return json(409, { detail: 'That drone does not belong to this base station.', reason: 'drone_station_mismatch' })
   }
+  const params = opParams(drone.base_stations, drone)
 
-  // The drone has to fly out of the station the fields belong to. Without this
-  // a caller could name a cheap station's drone for an expensive station's job.
-  if (Number(droneData.station_id) !== Number(station_id)) {
-    return { statusCode: 409, headers: corsHeaders, body: JSON.stringify({ detail: 'That drone does not belong to this base station.', reason: 'drone_station_mismatch' }) }
-  }
-
-  const station = droneData.base_stations as any
-  const opParams = {
-    minutes_per_acre:         Number(station?.minutes_per_acre ?? droneData.minutes_per_acre),
-    station_refill_time_mins: Number(station?.station_refill_time_mins ?? droneData.station_refill_time_mins),
-    base_setup_time_mins:     Number(station?.base_setup_time_mins ?? droneData.base_setup_time_mins),
-    price_per_acre:           Number(station?.price_per_acre ?? droneData.price_per_acre),
-    daily_start_time:         station?.daily_start_time ?? droneData.daily_start_time,
-    daily_end_time:           station?.daily_end_time ?? droneData.daily_end_time,
-    area_per_refill:          Number(station?.area_per_refill ?? droneData.area_per_refill ?? 10),
-  }
-
-  // 2. Sum field areas.
-  //    Scoped to the caller (P3): with this filter the "not verified" and
-  //    `uncovered_fields` messages below can only ever describe the caller's
-  //    own land, so they cannot be used to enumerate other customers' fields.
   let fieldQuery = supabase
     .from('fields')
-    .select('field_id, field_name, area_acres, station_id, coverage_status, nearest_station_id, distance_to_station_m')
-    .in('field_id', field_ids)
+    .select('field_id, field_name, farmer_id, area_acres, station_id, coverage_status, nearest_station_id, distance_to_station_m')
+    .in('field_id', fieldIds)
     .eq('is_verified', true)
   if (scopeFarmerId) fieldQuery = fieldQuery.eq('farmer_id', scopeFarmerId)
-
   const { data: fields } = await fieldQuery
 
-  if (!fields?.length) {
-    return { statusCode: 422, headers: corsHeaders, body: JSON.stringify({ detail: 'No verified fields found' }) }
+  const found = new Set((fields ?? []).map((f) => Number(f.field_id)))
+  const missing = fieldIds.filter((id) => !found.has(id))
+  if (!fields?.length || missing.length) {
+    return json(422, { detail: `Field${missing.length > 1 ? 's' : ''} ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} not verified yet, so they cannot be booked.` })
+  }
+  const owners = [...new Set(fields.map((f) => String(f.farmer_id)))]
+  if (owners.length !== 1) {
+    return json(409, { detail: 'These fields belong to more than one farmer and cannot share a booking.', reason: 'mixed_farmers' })
   }
 
-  // Every id the client asked for must have come back verified — otherwise we
-  // would price and schedule a smaller job than the farmer is about to pay for.
-  const foundIds = new Set(fields.map((f) => Number(f.field_id)))
-  const missing = field_ids.filter((id) => !foundIds.has(Number(id)))
-  if (missing.length) {
-    return {
-      statusCode: 422,
-      headers: corsHeaders,
-      body: JSON.stringify({ detail: `Field${missing.length > 1 ? 's' : ''} ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} not verified yet, so they cannot be booked.` }),
-    }
+  const coverage = await assertCoverage(fields, stationId)
+  if (coverage) return coverage
+
+  // ── Time and price, both ours ────────────────────────────────────────────
+  const start = parseIst(body.scheduled_start)
+  if (!start) return json(422, { detail: 'Invalid start time' })
+  if (start.getTime() < Date.now() || !withinWorkingDay(start, params)) {
+    return json(409, { detail: 'That time is no longer available. Please choose another slot.', reason: 'bad_slot' })
   }
+  const acres = fields.reduce((s, f) => s + Number(f.area_acres), 0)
+  const { totalMins, nRefills } = jobTime(acres, params)
+  const end = jobEnd(start, totalMins, params)
+  const totalCost = Math.round(acres * params.price_per_acre * 100) / 100
+  if (!(totalCost >= 1)) return json(409, { detail: 'This job has no valid price. Please contact support.', reason: 'bad_price' })
 
-  // ── Coverage re-check (server-side, never trust the client) ──────────────
-  const coverageCheck = await assertCoverage(fields, station_id)
-  if (coverageCheck) return coverageCheck
-
-  const totalAcres = fields.reduce((s, f) => s + Number(f.area_acres), 0)
-
-  const { totalMins, nRefills } = calculateTReqMins(totalAcres, opParams)
-  const tReqMins = totalMins
-
-  // Fetch Razorpay keys from system_settings
-  const { data: settings } = await supabase
-    .from('system_settings')
-    .select('key, value')
-    .in('key', ['razorpay_key_id', 'razorpay_key_secret'])
-
-  const rzpKeyId = settings?.find(s => s.key === 'razorpay_key_id')?.value
-  const rzpKeySecret = settings?.find(s => s.key === 'razorpay_key_secret')?.value
-
-  // Normalize input (which is in IST format "YYYY-MM-DDTHH:mm:ss") to absolute UTC
-  const IST_OFFSET = 5.5 * 3600000
-  const startDt    = new Date(`${scheduled_start}Z`)
-  startDt.setTime(startDt.getTime() - IST_OFFSET)
-
-  const endDt      = calculateEndTime(startDt, tReqMins, opParams.daily_start_time, opParams.daily_end_time)
-
-  const totalCost = Math.round(totalAcres * opParams.price_per_acre * 100) / 100
-
-  // 3. Conflict check — no overlapping bookings for this drone.
-  //    Per drone, not per station: booking-slots offers a slot when at least
-  //    one of the station's active drones is free for it (station 1 has three),
-  //    so a station-wide check here would refuse slots the farmer was just
-  //    shown. A booking with no drone_id recorded blocks every drone, matching
-  //    booking-slots and erring toward not double-selling.
-  const { data: conflicts } = await supabase
-    .from('bookings')
-    .select('booking_id, drone_id')
-    .eq('station_id', station_id)
+  // Per drone, as in booking-slots. A booking with no drone blocks every drone.
+  const { data: clashes, error: clashErr } = await supabase
+    .from('bookings').select('drone_id').eq('station_id', stationId)
     .in('service_status', ['Pending', 'Confirmed', 'In_Progress', 'On_Hold'])
-    .lt('scheduled_start', endDt.toISOString())
-    .gt('scheduled_end',   startDt.toISOString())
-
-  const blocking = (conflicts ?? []).filter(
-    (c) => c.drone_id == null || Number(c.drone_id) === Number(drone_id),
-  )
-
-  if (blocking.length > 0) {
-    return { statusCode: 409, headers: corsHeaders, body: JSON.stringify({ detail: 'Slot no longer available. Please refresh.' }) }
+    .lt('scheduled_start', end.toISOString()).gt('scheduled_end', start.toISOString())
+  if (clashErr) return json(500, { detail: 'We could not check that slot. Please try again.' })
+  if (clashes.some((c) => c.drone_id == null || Number(c.drone_id) === droneId)) {
+    return json(409, { detail: 'Slot no longer available. Please refresh.', reason: 'slot_taken' })
   }
 
-  // Generate a temporary reference ID for the Razorpay receipt
-  const tempRefId = `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
-
-  // 4. Create Razorpay Order if keys exist (using temporary receipt)
-  let razorpayOrder = null
-  if (rzpKeyId && rzpKeySecret) {
-    // btoa, not Buffer — Deno has no Node Buffer global.
-    const auth = btoa(`${rzpKeyId}:${rzpKeySecret}`)
-    const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Basic ${auth}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        amount: Math.round(totalCost * 100), // paise
-        currency: 'INR',
-        receipt: tempRefId,
-        // Carried so booking-verify-payment can check the order it is handed
-        // really is the order we made, for this caller and these fields.
-        notes: {
-          farmer_id: String(farmer_id),
-          station_id: String(station_id),
-          drone_id: String(drone_id),
-          field_ids: field_ids.map(Number).sort((a, b) => a - b).join(','),
-          scheduled_start: startDt.toISOString(),
-          scheduled_end: endDt.toISOString(),
-        },
-      }),
+  // ── Chemicals: ids and doses from the farmer, everything else from our tables
+  const wanted = new Map<number, number>()
+  for (const c of Array.isArray(body.chemicals) ? body.chemicals : []) {
+    const id = Number(c?.chemical_id)
+    const dose = Number(c?.ml_per_acre)
+    if (!Number.isSafeInteger(id) || !(dose > 0) || !Number.isFinite(dose) || wanted.has(id)) {
+      return json(422, { detail: 'One of the chemicals or doses is not valid.', reason: 'bad_chemicals' })
+    }
+    wanted.set(id, dose)
+  }
+  let chemicals: unknown[] = []
+  if (wanted.size) {
+    const { data: quote, error } = await supabase.rpc('quote_spray_job', {
+      p_field_ids: fieldIds,
+      p_selections: [...wanted].map(([chemical_id, ml_per_acre]) => ({ chemical_id, ml_per_acre })),
+      p_station_id: stationId,
     })
-
-    if (rzpRes.ok) {
-      const rzpData = await rzpRes.json()
-      razorpayOrder = {
-        razorpay_order_id: rzpData.id,
-        razorpay_key_id:   rzpKeyId,
-        amount_paise:      rzpData.amount,
-        currency:          rzpData.currency,
-      }
+    chemicals = quote?.chemical_lines ?? []
+    if (error || chemicals.length !== wanted.size) {
+      return json(409, { detail: 'One of the chosen chemicals is no longer available. Please choose again.', reason: 'bad_chemicals' })
     }
   }
-
-  return {
-    statusCode: 200, // Changed from 201 because we haven't created anything yet
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      temp_ref_id:     tempRefId,
-      scheduled_start: startDt.toISOString(),
-      scheduled_end:   endDt.toISOString(),
-      total_cost:      totalCost,
-      razorpay:        razorpayOrder,
-    }),
+  const doses: Record<string, number> = {}
+  for (let n = 1; n <= 5; n++) {
+    const v = Number(body.cartridge_config?.[`c${n}_ml_per_acre`] ?? 0)
+    doses[n] = Number.isFinite(v) && v > 0 ? Math.round(v) : 0
   }
+
+  // ── Razorpay order ───────────────────────────────────────────────────────
+  const keys = await razorpayKeys(supabase)
+  if (!keys) return json(503, { detail: 'Online payment is not set up yet. Please contact support.', reason: 'payments_not_configured' })
+
+  const tempRefId = `hec_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`
+  const amount = Math.round(totalCost * 100)
+  const order = await razorpayApi(keys, 'orders', {
+    amount, currency: 'INR', receipt: tempRefId, payment_capture: 1,
+    notes: { station_id: String(stationId), field_ids: fieldIds.join(',').slice(0, 250) },
+  })
+  if (!order?.id) return json(502, { detail: 'We could not start the payment. Please try again in a moment.', reason: 'order_failed' })
+
+  const { error: saveErr } = await supabase.from('booking_intents').insert({
+    razorpay_order_id: order.id,
+    farmer_id: owners[0],
+    station_id: stationId,
+    drone_id: droneId,
+    field_ids: fieldIds,
+    scheduled_start: start.toISOString(),
+    scheduled_end: end.toISOString(),
+    total_mins: totalMins,
+    refills: nRefills,
+    amount_paise: amount,
+    cartridge_config: doses,
+    chemicals,
+  })
+  if (saveErr) {
+    // Without the stored quote a payment could not become a booking, so do not offer to pay.
+    console.error('booking intent not saved:', saveErr.message)
+    return json(500, { detail: 'We could not start the booking. Nothing was charged. Please try again.' })
+  }
+
+  return json(200, {
+    temp_ref_id: tempRefId,
+    scheduled_start: start.toISOString(),
+    scheduled_end: end.toISOString(),
+    total_cost: totalCost,
+    razorpay: { razorpay_order_id: order.id, razorpay_key_id: keys.keyId, amount_paise: order.amount, currency: order.currency },
+  })
 }
 
 serveNetlify(handler, { methods: 'POST, OPTIONS' })

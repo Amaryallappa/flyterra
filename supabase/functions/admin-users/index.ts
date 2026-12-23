@@ -1,6 +1,5 @@
 /**
  * POST /functions/v1/admin-users
- * (was POST /api/admin-users → netlify/functions/admin-users.ts)
  *
  * Admin-only endpoint for operator / admin account management.
  * Body: { action, ...payload }
@@ -10,11 +9,7 @@
  * action = 'delete'  → delete user (removes auth + DB rows via cascade)
  * action = 'toggle'  → toggle is_active on accounts row
  *
- * Ported from Netlify unchanged except for the Edge wrapper,
- * SUPABASE_SERVICE_ROLE_KEY and origin-restricted CORS. The admin check was
- * already here and is kept; it now also refuses a deactivated admin account
- * (the Netlify version checked `role` but not `is_active`, so a disabled admin
- * kept full access).
+ * Admin only, and the account must be active.
  *
  * `create` already sets BOTH user_metadata.role and app_metadata.role, so it
  * stays correct under the `security_block_self_assigned_roles_at_signup`

@@ -55,3 +55,8 @@ verify_jwt = false
 
 [functions.auth-login]
 verify_jwt = false
+
+# Razorpay cannot sign in. Every delivery must carry a valid HMAC of its body
+# made with RAZORPAY_WEBHOOK_SECRET; without that secret all are refused.
+[functions.razorpay-webhook]
+verify_jwt = false

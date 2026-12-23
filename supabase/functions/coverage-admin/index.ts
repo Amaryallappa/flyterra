@@ -1,6 +1,5 @@
 /**
  * POST /functions/v1/coverage-admin
- * (was POST /api/coverage-admin → netlify/functions/coverage-admin.ts)
  *
  * Admin-only control over what each base station is willing to serve.
  *
@@ -13,9 +12,7 @@
  *                     station by hand (station_id null = re-run the rule).
  *
  * Runs with SUPABASE_SERVICE_ROLE_KEY, which bypasses row-level security, so
- * the caller's role is checked here before anything is touched. Ported
- * unchanged except for the Edge wrapper, the platform-injected key,
- * origin-restricted CORS, and the shared `requireAdmin`.
+ * the caller's role is checked here before anything is touched.
  */
 import { serveNetlify, type NetlifyEvent } from '../_shared/netlify_shim.ts'
 import { requireAdmin, serviceClient } from '../_shared/auth.ts'

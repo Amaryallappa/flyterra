@@ -1,6 +1,6 @@
 /**
- * A Netlify-shaped `event` on top of Deno's `Request`, so the handler bodies
- * ported out of `netlify/functions/` keep working unchanged.
+ * A small `event` object on top of Deno's `Request`, in the shape the handlers
+ * were first written for.
  *
  * Each function's `index.ts` ends with:
  *
@@ -22,7 +22,7 @@ export type NetlifyEvent = {
   path: string
   rawUrl: string
   queryStringParameters: Record<string, string>
-  /** header names are lowercased, as Netlify delivers them */
+  /** header names are lowercased */
   headers: Record<string, string>
   body: string | null
 }
