@@ -32,12 +32,23 @@ const linkToken = (() => {
   return hash.get('type') === 'recovery' ? hash.get('access_token') : null
 })()
 
+/**
+ * The scanner-safe link: the email points at this page with
+ * `?token_hash=…&type=recovery` and nothing is spent until the person presses
+ * Continue here. (A plain link is spent by whatever opens it first, and some
+ * mail apps and virus scanners open every link to check it.)
+ */
+const linkHash = (() => {
+  const q = new URLSearchParams(window.location.search)
+  return q.get('type') === 'recovery' ? q.get('token_hash') : null
+})()
+
 /** Remembers whose reset is in progress, so a page refresh does not lose it. */
 const RESET_FOR = 'password_reset_for'
 
 const SIGN_IN = { Farmer: '/login', Operator: '/operator/login', Admin: '/admin/login' } as const
 
-type Stage = 'checking' | 'bad-link' | 'ready' | 'done'
+type Stage = 'checking' | 'confirm' | 'bad-link' | 'ready' | 'done'
 
 export default function ResetPasswordPage() {
   const [stage, setStage] = useState<Stage>('checking')
@@ -47,8 +58,11 @@ export default function ResetPasswordPage() {
   const { register, handleSubmit, watch, formState: { errors, isSubmitting } } =
     useForm<Form>({ resolver: zodResolver(schema), mode: 'onBlur' })
 
+  const [verifying, setVerifying] = useState(false)
+
   useEffect(() => {
     let live = true
+    if (linkHash) { setStage('confirm'); return }
     // Being signed in is not enough. The session has to be the one this link
     // opened, or a stale link opened on a shared phone would change the password
     // of whoever happened to be signed in there.
@@ -61,6 +75,18 @@ export default function ResetPasswordPage() {
     }, () => { if (live) setStage('bad-link') })
     return () => { live = false }
   }, [])
+
+  const useLink = async () => {
+    if (!linkHash) return
+    setVerifying(true)
+    setFormError(null)
+    const { data, error } = await supabase.auth.verifyOtp({ token_hash: linkHash, type: 'recovery' })
+    setVerifying(false)
+    window.history.replaceState(null, '', '/reset-password')   // never reuse it
+    if (error || !data.session) { setStage('bad-link'); return }
+    sessionStorage.setItem(RESET_FOR, data.session.user.id)
+    setStage('ready')
+  }
 
   const onSubmit = async ({ password }: Form) => {
     setFormError(null)
@@ -78,6 +104,17 @@ export default function ResetPasswordPage() {
   }
 
   if (stage === 'checking') return <PageLoader />
+
+  if (stage === 'confirm') {
+    return (
+      <AuthShell title="Reset your password"
+        subtitle="Press Continue to choose a new password for your HecTerra account.">
+        <Button type="button" className="w-full justify-center" loading={verifying} onClick={useLink}>
+          Continue
+        </Button>
+      </AuthShell>
+    )
+  }
 
   if (stage === 'bad-link') {
     return (

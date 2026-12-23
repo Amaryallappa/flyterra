@@ -19,6 +19,8 @@ const SIGN_IN: Record<string, string> = { operator: '/operator/login', admin: '/
 export default function ForgotPasswordPage() {
   const [params] = useSearchParams()
   const signIn = SIGN_IN[params.get('from') ?? ''] ?? '/login'
+  // set by LinkErrorRedirect when an emailed link came back refused
+  const linkExpired = params.get('link') === 'expired'
   const [sent, setSent] = useState(false)
   const [offline, setOffline] = useState(false)
   const { register, handleSubmit, formState: { errors, isSubmitting } } =
@@ -63,6 +65,14 @@ export default function ForgotPasswordPage() {
   return (
     <AuthShell title="Forgot your password?" subtitle="We will email you a link to set a new one." footer={back}>
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
+        {linkExpired && (
+          <div role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900">
+            <AlertCircle size={16} className="mt-0.5 shrink-0" aria-hidden />
+            <span>That email link has expired or was already used. Each link works once. Enter your email
+              below for a new one, and open only the newest email.</span>
+          </div>
+        )}
         {offline && (
           <div role="alert"
             className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-800">

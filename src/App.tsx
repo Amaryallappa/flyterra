@@ -1,5 +1,5 @@
-import { Suspense } from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { Suspense, useEffect } from 'react'
+import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { Button, ErrorState, PageLoader } from '@/components/ui'
 import { lazyPage } from '@/utils/lazyPage'
@@ -106,10 +106,27 @@ function AuthRedirect() {
   return <Navigate to="/" replace />
 }
 
+/**
+ * Supabase sends a refused email link (expired, or already used) back to the
+ * site as `#error=…&error_code=otp_expired`. Without this the person lands on
+ * the home page with no word of what went wrong.
+ */
+function LinkErrorRedirect() {
+  const navigate = useNavigate()
+  useEffect(() => {
+    const h = new URLSearchParams(window.location.hash.slice(1))
+    if (!h.get('error_code') && !h.get('error')) return
+    window.history.replaceState(null, '', window.location.pathname)
+    navigate('/forgot-password?link=expired', { replace: true })
+  }, [navigate])
+  return null
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <LinkErrorRedirect />
         <Routes>
           {/* Public */}
           <Route path="/"         element={<LandingPage />} />
