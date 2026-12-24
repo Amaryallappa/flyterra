@@ -13,6 +13,7 @@ import {
   Mail,
   ChevronUp,
 } from 'lucide-react'
+import { CONTACT_EMAIL } from '@/contact'
 import HeroSlider from '@/components/hero/HeroSlider'
 import { useHeroSlides } from '@/hooks/useHeroMedia'
 import {
@@ -208,26 +209,19 @@ export default function LandingPage() {
 
           {/* Action Icons + Pill CTA */}
           <div className="hidden lg:flex items-center gap-4 shrink-0">
-            {/* WhatsApp Contact with Number */}
+            {/* Contact by email */}
             <a
-              href="https://wa.me/917683999988"
-              target="_blank"
-              rel="noopener noreferrer"
+              href={`mailto:${CONTACT_EMAIL}`}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-300 ${
                 scrolled
-                  ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200/80 shadow-xs'
+                  ? 'bg-neutral-50 text-neutral-700 hover:bg-neutral-100 border border-neutral-200/80 shadow-xs'
                   : 'bg-white/10 text-white hover:bg-white/20 backdrop-blur-md border border-white/20'
               }`}
-              aria-label="Chat on WhatsApp 7683999988"
-              title="Chat on WhatsApp: 7683999988"
+              aria-label={`Email ${CONTACT_EMAIL}`}
+              title={`Email: ${CONTACT_EMAIL}`}
             >
-              <svg
-                viewBox="0 0 24 24"
-                className="w-3.5 h-3.5 fill-current text-emerald-500 flex-shrink-0"
-              >
-                <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2m.01 1.67c2.2 0 4.26.86 5.82 2.42a8.225 8.225 0 0 1 2.41 5.83c0 4.54-3.7 8.24-8.24 8.24-1.48 0-2.93-.4-4.2-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.196 8.196 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.24-8.24m4.52 11.66c-.25-.13-1.47-.72-1.7-.81-.23-.08-.39-.13-.56.13-.17.25-.64.81-.79.97-.14.17-.29.19-.54.06-.25-.13-1.06-.39-2.03-1.25-.75-.67-1.26-1.5-1.41-1.75-.15-.25-.02-.39.11-.51.11-.11.25-.29.38-.44.12-.14.17-.25.25-.42.08-.17.04-.31-.02-.44-.06-.12-.56-1.34-.76-1.84-.2-.49-.4-.42-.56-.43h-.47c-.17 0-.44.06-.67.31-.23.25-.88.86-.88 2.1 0 1.24.9 2.44 1.03 2.61.12.17 1.77 2.71 4.3 3.79.6.26 1.07.41 1.44.53.61.19 1.16.17 1.6.1.49-.07 1.47-.6 1.68-1.18.21-.58.21-1.07.15-1.18-.07-.1-.23-.17-.48-.29z" />
-              </svg>
-              <span className="font-mono tracking-tight font-medium text-xs">7683999988</span>
+              <Mail size={14} className="flex-shrink-0" aria-hidden />
+              <span className="tracking-tight font-medium text-xs">{CONTACT_EMAIL}</span>
             </a>
             <Link
               to="/login"
@@ -256,18 +250,14 @@ export default function LandingPage() {
           {/* Mobile Actions */}
           <div className="flex items-center gap-2.5 lg:hidden">
             <a
-              href="https://wa.me/917683999988"
-              target="_blank"
-              rel="noopener noreferrer"
+              href={`mailto:${CONTACT_EMAIL}`}
               className={`p-1.5 rounded-full transition-colors ${
-                scrolled ? 'text-emerald-600 bg-emerald-50' : 'text-emerald-400 bg-white/10'
+                scrolled ? 'text-neutral-700 bg-neutral-100' : 'text-white bg-white/10'
               }`}
-              aria-label="WhatsApp"
-              title="WhatsApp: 7683999988"
+              aria-label={`Email ${CONTACT_EMAIL}`}
+              title={`Email: ${CONTACT_EMAIL}`}
             >
-              <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
-                <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2m.01 1.67c2.2 0 4.26.86 5.82 2.42a8.225 8.225 0 0 1 2.41 5.83c0 4.54-3.7 8.24-8.24 8.24-1.48 0-2.93-.4-4.2-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.196 8.196 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.24-8.24m4.52 11.66c-.25-.13-1.47-.72-1.7-.81-.23-.08-.39-.13-.56.13-.17.25-.64.81-.79.97-.14.17-.29.19-.54.06-.25-.13-1.06-.39-2.03-1.25-.75-.67-1.26-1.5-1.41-1.75-.15-.25-.02-.39.11-.51.11-.11.25-.29.38-.44.12-.14.17-.25.25-.42.08-.17.04-.31-.02-.44-.06-.12-.56-1.34-.76-1.84-.2-.49-.4-.42-.56-.43h-.47c-.17 0-.44.06-.67.31-.23.25-.88.86-.88 2.1 0 1.24.9 2.44 1.03 2.61.12.17 1.77 2.71 4.3 3.79.6.26 1.07.41 1.44.53.61.19 1.16.17 1.6.1.49-.07 1.47-.6 1.68-1.18.21-.58.21-1.07.15-1.18-.07-.1-.23-.17-.48-.29z" />
-              </svg>
+              <Mail size={16} aria-hidden />
             </a>
             <Link
               to="/login"
@@ -733,27 +723,24 @@ export default function LandingPage() {
                 <p className="text-[11px] text-neutral-400 leading-relaxed mb-3">
                   Get spray season updates from HecTerra
                 </p>
-                {/* This form used to say "Subscribed! You will receive field
-                    updates." while doing nothing at all with the address — no
-                    request, no storage. Rather than keep telling people
-                    something untrue, it now sends the request to the WhatsApp
-                    number the business already answers, which needs no backend
-                    and actually arrives. */}
+                {/* Opens the visitor's email app with a ready message to
+                    HecTerra; nothing is stored on the website. */}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault()
                     const email = subscribeEmail.trim()
                     if (!email) return
-                    const text = encodeURIComponent(
+                    const subject = encodeURIComponent('Please add me to HecTerra updates')
+                    const body = encodeURIComponent(
                       `Hello HecTerra, please add me to your updates. My email is ${email}.`,
                     )
-                    window.open(`https://wa.me/917683999988?text=${text}`, '_blank', 'noopener,noreferrer')
+                    window.location.href = `mailto:${CONTACT_EMAIL}?subject=${subject}&body=${body}`
                     setSubscribed(true)
                   }}
                   className="space-y-2"
                 >
                   <label htmlFor="footer-subscribe-email" className="sr-only">
-                    Your email address, to be sent to HecTerra on WhatsApp
+                    Your email address, sent to HecTerra by email
                   </label>
                   <div className="relative">
                     <input
@@ -772,14 +759,14 @@ export default function LandingPage() {
                     <button
                       type="submit"
                       className="absolute right-1 top-1/2 -translate-y-1/2 p-1.5 rounded text-neutral-300 hover:text-white hover:bg-neutral-700 transition-colors"
-                      aria-label="Send my email address to HecTerra on WhatsApp"
+                      aria-label="Send my email address to HecTerra by email"
                     >
                       <Mail size={14} aria-hidden />
                     </button>
                   </div>
                   {subscribed && (
                     <div role="status" className="text-[11px] text-emerald-400 font-medium">
-                      WhatsApp opened — send the message and we will add you.
+                      Your email app opened — send the message and we will add you.
                     </div>
                   )}
                 </form>
