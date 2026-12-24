@@ -21,7 +21,7 @@ const ROLES = {
   Farmer:   { login: '/login',          pages: ['/farmer', '/farmer/fields', '/farmer/fields/new', '/farmer/book', '/farmer/bookings', '/farmer/profile'] },
   Operator: { login: '/operator/login', pages: ['/operator', '/operator/fields', '/operator/jobs', '/operator/drones'] },
   Admin:    { login: '/admin/login',    pages: ['/admin', '/admin/media', '/admin/stations', '/admin/coverage', '/admin/notifications',
-    '/admin/drones', '/admin/batteries', '/admin/operators', '/admin/users', '/admin/bookings', '/admin/farmers', '/admin/chemicals',
+    '/admin/drones', '/admin/batteries', '/admin/updates', '/admin/operators', '/admin/users', '/admin/bookings', '/admin/farmers', '/admin/chemicals',
     '/admin/prices', '/admin/tanks', '/admin/verification', '/admin/settings', '/farmer', '/operator'] },
 }
 // pages each role must NOT open

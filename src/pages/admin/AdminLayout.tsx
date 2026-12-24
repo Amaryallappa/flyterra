@@ -2,7 +2,7 @@ import { NavLink, useNavigate, Link } from 'react-router-dom'
 import {
   LayoutDashboard, Radio, Cpu, Battery, Users, HardHat, LogOut, Menu, X, Settings2,
   BookOpen, Tractor, Film, FlaskConical, Gauge, ShieldCheck, SlidersHorizontal,
-  Layers, Bell, Activity, ArrowUpRight, ClipboardList, IndianRupee, Map, Plane,
+  Layers, Bell, Activity, ArrowUpRight, ClipboardList, IndianRupee, Map, Plane, DownloadCloud,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -18,6 +18,7 @@ const nav = [
   { to: '/admin/coverage',     icon: Layers,          label: 'Coverage' },
   { to: '/admin/drones',       icon: Cpu,             label: 'Drones' },
   { to: '/admin/batteries',    icon: Battery,         label: 'Batteries' },
+  { to: '/admin/updates',      icon: DownloadCloud,   label: 'Software Updates' },
   { to: '/admin/chemicals',    icon: FlaskConical,    label: 'Chemicals' },
   { to: '/admin/prices',       icon: IndianRupee,     label: 'Prices' },
   { to: '/admin/tanks',        icon: Gauge,           label: 'Station Tanks' },

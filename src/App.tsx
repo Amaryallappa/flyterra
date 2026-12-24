@@ -55,6 +55,7 @@ const DoseVerificationPage   = lazyPage(() => import('@/pages/admin/DoseVerifica
 const PricesPage             = lazyPage(() => import('@/pages/admin/PricesPage'))
 const StationLivePage        = lazyPage(() => import('@/pages/admin/StationLivePage'))
 const CoveragePage           = lazyPage(() => import('@/pages/admin/CoveragePage'))
+const SoftwareUpdatesPage    = lazyPage(() => import('@/pages/admin/SoftwareUpdatesPage'))
 const AdminNotificationsPage = lazyPage(() => import('@/pages/admin/NotificationsPage'))
 
 /** Signed in, but the account itself could not be read. Sending the person to the
@@ -173,6 +174,7 @@ export default function App() {
             <Route path="notifications"     element={<AdminNotificationsPage />} />
             <Route path="drones"            element={<DronesPage />} />
             <Route path="batteries"         element={<BatteriesPage />} />
+            <Route path="updates"           element={<SoftwareUpdatesPage />} />
             <Route path="operators"         element={<OperatorsPage />} />
             <Route path="users"             element={<UsersPage />} />
             <Route path="bookings"          element={<AdminBookingsPage />} />

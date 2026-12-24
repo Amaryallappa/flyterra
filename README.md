@@ -42,6 +42,14 @@ person presses **Continue**.
 A link that has expired or was already used opens the Forgot password page
 with a clear message and a button to get a new one.
 
+## Software updates of the drones and stations
+
+**Admin, Software Updates** shows which version every drone and base station
+runs, switches auto-update on or off per unit, and sends an update to one unit
+at once. Needs the database migration `20261224_software_updates.sql` from the
+station and drone repository; until then the page says so and nothing else
+changes. How to make a release: `docs/OTA_UPDATES.md` in that repository.
+
 ## Test the whole flow
 
 Use three browser windows (one normal, two private or other browsers), so that
