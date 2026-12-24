@@ -2,7 +2,8 @@
  * POST /functions/v1/operations-launch
  *
  * Starts a booking: creates one queued operation per field.
- * Operator or Admin only.
+ * Operator or Admin only. Refused (409, reason launch_blocked) while
+ * booking_launch_check() reports any problem.
  *
  * Body: { booking_id }
  *
@@ -56,6 +57,22 @@ export const handler = async (event: NetlifyEvent) => {
   if (bookingErr || !booking) {
     return { statusCode: 404, headers: corsHeaders, body: JSON.stringify({ detail: 'Booking not found' }) }
   }
+  // Every mismatch (chemical not loaded, time passed, station or drone
+  // offline, ...) stops the launch. The Jobs page shows the problems and the
+  // fixes: change chemical, new time, hold or cancel.
+  const { data: check, error: checkErr } = await supabase.rpc('booking_launch_check', { p_booking_id: booking_id })
+  if (checkErr || !check) {
+    return json(500, { detail: 'Could not check the booking before launch. Please try again.' }, corsHeaders)
+  }
+  if (!check.ok) {
+    const problems = (check.problems ?? []) as Array<{ message: string }>
+    return json(409, {
+      detail: `Cannot launch: ${problems.map((p) => p.message).join(' ')}`,
+      reason: 'launch_blocked',
+      problems,
+    }, corsHeaders)
+  }
+
   if (!['Confirmed', 'Pending'].includes(booking.service_status)) {
     return {
       statusCode: 409,
@@ -87,16 +104,29 @@ export const handler = async (event: NetlifyEvent) => {
     scheduled_at: new Date().toISOString(),
   }))
 
-  const { error: opErr } = await supabase.from('operations').insert(operationRows)
-  if (opErr) {
-    return { statusCode: 500, headers: corsHeaders, body: JSON.stringify({ detail: opErr.message }) }
-  }
-
-  // 4. Update booking status → In_Progress + set actual_start
-  await supabase
+  // 4. Claim the booking first: the status filter means a second click (or a
+  // second operator) cannot queue the same fields twice.
+  const { data: claimed, error: claimErr } = await supabase
     .from('bookings')
     .update({ service_status: 'In_Progress', actual_start: new Date().toISOString() })
     .eq('booking_id', booking_id)
+    .in('service_status', ['Confirmed', 'Pending'])
+    .select('booking_id')
+  if (claimErr) return json(500, { detail: claimErr.message }, corsHeaders)
+  if (!claimed?.length) {
+    return json(409, { detail: 'This booking was just launched or changed by someone else. Refresh the page.' }, corsHeaders)
+  }
+
+  const { error: opErr } = await supabase.from('operations').insert(operationRows)
+  if (opErr) {
+    // Put the booking back so it can be launched again.
+    await supabase.from('bookings')
+      .update({ service_status: booking.service_status, actual_start: null })
+      .eq('booking_id', booking_id)
+    return { statusCode: 500, headers: corsHeaders, body: JSON.stringify({ detail: opErr.message }) }
+  }
+
+  console.log(`operator ${operator.id} launched booking ${booking_id}`)
 
   return {
     statusCode: 200,

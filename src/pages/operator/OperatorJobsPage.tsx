@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { operatorApi } from '@/api/operator'
 import { apiErrorMsg } from '@/api/client'
 import { buildGcsUrl } from '@/components/DroneDetailPanel'
+import LaunchCheckPanel from '@/components/LaunchCheckPanel'
 import { CardListSkeleton, ErrorState } from '@/components/ui'
 import { formatAcres, formatINR, formatTimeIST, formatTimeRangeIST } from '@/utils/format'
 import {
@@ -329,6 +330,7 @@ function BookingCard({ booking }: { booking: BookingListItem }) {
     onSuccess: () => {
       toast.success(`Booking #${booking.booking_id} released from hold → Confirmed`)
       invalidateAll()
+      qc.invalidateQueries({ queryKey: ['launch-check', booking.booking_id] })
     },
     onError: (err) => toast.error(apiErrorMsg(err, 'Could not release the booking')),
   })
@@ -340,8 +342,22 @@ function BookingCard({ booking }: { booking: BookingListItem }) {
       invalidateAll()
       setExpanded(true)
     },
-    onError: (err) => toast.error(apiErrorMsg(err, 'Could not launch the booking')),
+    onError: (err) => {
+      toast.error(apiErrorMsg(err, 'Could not launch the booking'))
+      qc.invalidateQueries({ queryKey: ['launch-check', booking.booking_id] })
+    },
   })
+
+  // The server's launch check: every mismatch locks Launch and lists the fixes.
+  const canCheck = isPending || isConfirmed || isOnHold
+  const checkQ = useQuery({
+    queryKey: ['launch-check', booking.booking_id],
+    queryFn: () => operatorApi.launchCheck(booking.booking_id),
+    enabled: canCheck,
+    refetchInterval: 30_000,
+  })
+  const check = checkQ.data
+  const blocked = !check || !check.ok
 
   const gcsUrl = booking.drone_id && booking.drone_companion_url
     ? buildGcsUrl({ drone_id: booking.drone_id })
@@ -431,8 +447,9 @@ function BookingCard({ booking }: { booking: BookingListItem }) {
           {isConfirmed && (
             <button
               onClick={() => launch.mutate()}
-              disabled={launch.isPending}
-              className="btn-primary flex items-center gap-1.5 text-sm"
+              disabled={launch.isPending || blocked}
+              title={blocked ? (check ? 'Fix the problems below first' : 'Checking the booking…') : 'Launch'}
+              className="btn-primary flex items-center gap-1.5 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {launch.isPending
                 ? <Loader2 size={13} className="animate-spin" />
@@ -454,6 +471,18 @@ function BookingCard({ booking }: { booking: BookingListItem }) {
           )}
         </div>
       </div>
+
+      {canCheck && check && !check.ok && (
+        <LaunchCheckPanel
+          bookingId={booking.booking_id}
+          check={check}
+          scheduledStart={booking.scheduled_start}
+          onChanged={invalidateAll}
+        />
+      )}
+      {canCheck && checkQ.isError && (
+        <p className="mt-3 text-xs text-red-600">Could not check this booking. Launch stays locked until the check works.</p>
+      )}
 
       {/* Operations panel */}
       {expanded && (isInProgress || isTerminal) && (

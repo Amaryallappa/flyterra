@@ -14,6 +14,45 @@ async function authPost(endpoint: string, body: Record<string, unknown>) {
   return json
 }
 
+export type LaunchFix = 'change_chemical' | 'reschedule' | 'hold' | 'cancel' | 'release_hold'
+
+export interface LaunchProblem {
+  code: string
+  message: string
+  fixes: LaunchFix[]
+  chemical_id?: number
+  chemical_name?: string
+}
+
+export interface LoadedChemical {
+  chemical_id: number
+  chemical_name: string
+  volume_ml: number
+  default_ml_per_acre: number | null
+  min_ml_per_acre: number | null
+  max_ml_per_acre: number | null
+  price_per_litre: number | null
+}
+
+export interface LaunchCheck {
+  ok: boolean
+  booking_id: number
+  status: string
+  total_acres: number
+  staff_note: string | null
+  problems: LaunchProblem[]
+  loaded: LoadedChemical[]
+  booked: Array<{ chemical_id: number; chemical_name: string; ml_per_acre: number; total_ml: number; line_cost: number }>
+}
+
+/** Staff RPCs answer { error } for a refusal the person can fix. */
+async function staffRpc(fn: string, args: Record<string, unknown>) {
+  const { data, error } = await supabase.rpc(fn, args)
+  if (error) throw error
+  if (data?.error) throw new Error(data.error)
+  return data
+}
+
 export const operatorApi = {
   // ── Fields ──────────────────────────────────────────────────────────────
 
@@ -303,6 +342,25 @@ export const operatorApi = {
     if (error) throw error
     return { ok: true }
   },
+
+  /** Everything that would stop this booking, with the fixes for each. */
+  launchCheck: async (bookingId: number): Promise<LaunchCheck> => {
+    const { data, error } = await supabase.rpc('booking_launch_check', { p_booking_id: bookingId })
+    if (error) throw error
+    return data as LaunchCheck
+  },
+
+  swapChemical: (bookingId: number, oldId: number, newId: number, mlPerAcre?: number) =>
+    staffRpc('booking_swap_chemical', {
+      p_booking_id: bookingId, p_old_chemical_id: oldId, p_new_chemical_id: newId,
+      p_ml_per_acre: mlPerAcre ?? null,
+    }),
+
+  reschedule: (bookingId: number, newStartIso: string) =>
+    staffRpc('booking_reschedule', { p_booking_id: bookingId, p_new_start: newStartIso }),
+
+  holdBooking: (bookingId: number, reason: string) =>
+    staffRpc('booking_hold', { p_booking_id: bookingId, p_reason: reason }),
 
   launchBooking: (bookingId: number) =>
     authPost('operations-launch', { booking_id: bookingId }),
