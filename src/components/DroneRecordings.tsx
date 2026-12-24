@@ -18,6 +18,8 @@ interface Recording {
   duration_s: number
   size_bytes: number
   recording: boolean
+  /** set for the one-file video of a whole booking */
+  booking_id: number | null
 }
 
 const KEEP_ALIVE_MS = 10_000
@@ -41,30 +43,36 @@ function RecordingSwitch({ droneId }: { droneId: number }) {
     queryKey: ['drone-recording-enabled', droneId],
     queryFn: async () => {
       const { data, error } = await supabase.from('drones')
-        .select('video_recording_enabled').eq('drone_id', droneId).single()
+        .select('video_recording_enabled,video_recording_mode').eq('drone_id', droneId).single()
       if (error) throw error
-      return !!data.video_recording_enabled
+      return {
+        on: !!data.video_recording_enabled,
+        mode: (data.video_recording_mode === 'bookings' ? 'bookings' : 'all') as 'all' | 'bookings',
+      }
     },
   })
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState('')
-  const on = q.data ?? false
+  const on = q.data?.on ?? false
+  const mode = q.data?.mode ?? 'all'
 
-  const toggle = async () => {
+  const save = async (patch: Record<string, unknown>) => {
     setSaving(true); setErr('')
-    const { error } = await supabase.from('drones')
-      .update({ video_recording_enabled: !on }).eq('drone_id', droneId)
+    const { error } = await supabase.from('drones').update(patch).eq('drone_id', droneId)
     setSaving(false)
     if (error) setErr(error.message)
     void qc.invalidateQueries({ queryKey: ['drone-recording-enabled', droneId] })
   }
+  const toggle = () => save({ video_recording_enabled: !on })
+
 
   return (
+    <div className="space-y-2">
     <div className="flex items-center justify-between gap-3">
       <div>
         <p className="text-sm font-medium text-neutral-800 flex items-center gap-1.5">
           <Circle size={10} className={on ? 'fill-red-500 text-red-500' : 'text-neutral-400'} aria-hidden />
-          {on ? 'Recording on (24/7)' : 'Recording off'}
+          {!on ? 'Recording off' : mode === 'all' ? 'Recording on (24/7)' : 'Recording on (bookings only)'}
         </p>
         <p className="text-xs text-neutral-500">
           Saved on the drone computer only. The drone starts or stops within 10 seconds.
@@ -78,6 +86,27 @@ function RecordingSwitch({ droneId }: { droneId: number }) {
         <span className={cn('inline-block h-5 w-5 rounded-full bg-white shadow transform transition mt-0.5',
           on ? 'translate-x-5' : 'translate-x-0.5')} />
       </button>
+    </div>
+    <div className={cn('flex items-center justify-between gap-3 rounded-lg border border-neutral-200 px-3 py-2', !on && 'opacity-60')}>
+      <div>
+        <p className="text-sm font-medium text-neutral-800">
+          {mode === 'all' ? 'Record all the time' : 'Record bookings only'}
+        </p>
+        <p className="text-[11px] text-neutral-500">
+          {mode === 'all'
+            ? 'One full file per booking, half-hour files in between.'
+            : 'Only one full file per booking, from start to end.'}
+        </p>
+      </div>
+      <button type="button" role="switch" aria-checked={mode === 'all'} aria-label="Record all the time"
+        disabled={q.isLoading || saving}
+        onClick={() => save({ video_recording_mode: mode === 'all' ? 'bookings' : 'all' })}
+        className={cn('relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50',
+          mode === 'all' ? 'bg-red-500' : 'bg-neutral-300')}>
+        <span className={cn('inline-block h-5 w-5 rounded-full bg-white shadow transform transition mt-0.5',
+          mode === 'all' ? 'translate-x-5' : 'translate-x-0.5')} />
+      </button>
+    </div>
     </div>
   )
 }
@@ -187,7 +216,7 @@ export function DroneRecordings({ droneId }: { droneId: number }) {
     refetchInterval: 30_000,
     queryFn: async () => {
       const { data, error } = await supabase.from('drone_recordings')
-        .select('recording_id,file_name,started_at,duration_s,size_bytes,recording')
+        .select('recording_id,file_name,started_at,duration_s,size_bytes,recording,booking_id')
         .eq('drone_id', droneId).is('deleted_at', null)
         .order('started_at', { ascending: false }).limit(200)
       if (error) throw error
@@ -214,6 +243,11 @@ export function DroneRecordings({ droneId }: { droneId: number }) {
             {list.map((r) => (
               <li key={r.recording_id} className="flex items-center justify-between px-3 py-2 text-sm">
                 <span className="text-neutral-700">
+                  {r.booking_id != null && (
+                    <span className="mr-2 inline-block rounded bg-brand-50 px-1.5 py-0.5 text-[11px] font-semibold text-brand-700">
+                      Booking #{r.booking_id} · full job
+                    </span>
+                  )}
                   {when(r.started_at)} <span className="text-neutral-400">· {mins(Number(r.duration_s))} · {mb(Number(r.size_bytes))}</span>
                   {r.recording && <span className="ml-2 text-[10px] text-red-600 font-medium">recording now</span>}
                 </span>
