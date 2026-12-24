@@ -22,7 +22,6 @@ const nav = [
   { to: '/admin/prices',       icon: IndianRupee,     label: 'Prices' },
   { to: '/admin/tanks',        icon: Gauge,           label: 'Station Tanks' },
   { to: '/admin/verification', icon: ShieldCheck,     label: 'Dose Verification' },
-  { to: '/admin/drone-rules',  icon: SlidersHorizontal, label: 'Drone Rules' },
   { to: '/admin/operators',    icon: HardHat,         label: 'Operators' },
   { to: '/admin/farmers',      icon: Tractor,         label: 'Farmers' },
   { to: '/admin/users',        icon: Users,           label: 'Users' },

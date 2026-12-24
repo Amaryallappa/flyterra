@@ -16,7 +16,7 @@
  * queued work up.
  */
 import { serveNetlify, type NetlifyEvent } from '../_shared/netlify_shim.ts'
-import { json, requireOperator, serviceClient } from '../_shared/auth.ts'
+import { callerSeesStation, json, NOT_YOUR_STATION, requireOperator, serviceClient } from '../_shared/auth.ts'
 
 const supabase = serviceClient()
 
@@ -57,6 +57,10 @@ export const handler = async (event: NetlifyEvent) => {
   if (bookingErr || !booking) {
     return { statusCode: 404, headers: corsHeaders, body: JSON.stringify({ detail: 'Booking not found' }) }
   }
+  if (!(await callerSeesStation(supabase, operator, booking.station_id))) {
+    return json(403, { detail: NOT_YOUR_STATION, reason: 'not_your_station' }, corsHeaders)
+  }
+
   // Every mismatch (chemical not loaded, time passed, station or drone
   // offline, ...) stops the launch. The Jobs page shows the problems and the
   // fixes: change chemical, new time, hold or cancel.

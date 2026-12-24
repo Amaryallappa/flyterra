@@ -53,7 +53,6 @@ const ChemicalsPage          = lazyPage(() => import('@/pages/admin/ChemicalsPag
 const StationTanksPage       = lazyPage(() => import('@/pages/admin/StationTanksPage'))
 const DoseVerificationPage   = lazyPage(() => import('@/pages/admin/DoseVerificationPage'))
 const PricesPage             = lazyPage(() => import('@/pages/admin/PricesPage'))
-const DroneRulesPage         = lazyPage(() => import('@/pages/admin/DroneRulesPage'))
 const StationLivePage        = lazyPage(() => import('@/pages/admin/StationLivePage'))
 const CoveragePage           = lazyPage(() => import('@/pages/admin/CoveragePage'))
 const AdminNotificationsPage = lazyPage(() => import('@/pages/admin/NotificationsPage'))
@@ -183,7 +182,7 @@ export default function App() {
             <Route path="prices"            element={<PricesPage />} />
             <Route path="tanks"             element={<StationTanksPage />} />
             <Route path="verification"      element={<DoseVerificationPage />} />
-            <Route path="drone-rules"       element={<DroneRulesPage />} />
+            <Route path="drone-rules"       element={<Navigate to="/admin/drones" replace />} />
             <Route path="settings"          element={<SettingsPage />} />
           </Route>
 

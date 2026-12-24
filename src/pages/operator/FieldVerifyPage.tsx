@@ -127,7 +127,11 @@ function MissionPlanner({
   onBuilt: (b: Built | null) => void
   built: Built | null
 }) {
-  const rulesQ = useQuery({ queryKey: ['drone-rules'], queryFn: rulesApi.get, staleTime: 5 * 60_000 })
+  // the rules of the drone at the chosen station (Admin -> Drones -> edit)
+  const rulesQ = useQuery({
+    queryKey: ['drone-rules', 'station', station?.station_id ?? null],
+    queryFn: () => rulesApi.forStation(station?.station_id), staleTime: 5 * 60_000,
+  })
   const [p, setP] = useState<PlanParams | null>(null)
   const [error, setError] = useState<string | null>(null)
   const params = p ?? paramsFromRules(rulesQ.data)

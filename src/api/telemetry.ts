@@ -42,6 +42,12 @@ export interface StationState {
   charger_status: unknown
   last_error: string | null
   last_heartbeat: string | null
+  /** The station's own GPS (station/gps.py): the latest fix it sees. */
+  gps_lat?: number | null
+  gps_lng?: number | null
+  gps_sats?: number | null
+  gps_hdop?: number | null
+  gps_fix_at?: string | null
   updated_at: string
 }
 

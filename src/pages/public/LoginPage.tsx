@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { AuthShell, PortalLinks } from './AuthShell'
+import { AuthShell } from './AuthShell'
 import { SignInForm } from './SignInForm'
 
 export default function LoginPage() {
@@ -15,7 +15,6 @@ export default function LoginPage() {
               Create a free account
             </Link>
           </p>
-          <PortalLinks exclude="farmer" />
         </div>
       }
     >

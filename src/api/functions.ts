@@ -31,9 +31,12 @@ export async function fetchFunction(
   if (init.body !== undefined) headers['Content-Type'] = 'application/json'
 
   const query = init.query ? `?${new URLSearchParams(init.query)}` : ''
-  return fetch(`${SUPABASE_URL}/functions/v1/${name}${query}`, {
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/${name}${query}`, {
     method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
     headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   })
+  // Refused: the login may have changed in another tab. Let the app re-read it.
+  if (res.status === 403) window.dispatchEvent(new Event('ht-auth-recheck'))
+  return res
 }

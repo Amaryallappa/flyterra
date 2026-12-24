@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { authApi, UserProfile } from '@/api/auth'
 import { apiErrorMsg } from '@/api/client'
 import { supabase } from '@/api/supabase'
+import toast from 'react-hot-toast'
 
 interface AuthContextType {
   user: UserProfile | null
@@ -31,11 +32,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => { mounted.current = false }
   }, [])
 
+  // The browser keeps ONE login for the whole site. Signing in to another
+  // portal in a second tab replaces it here too, so this tab must notice,
+  // instead of carrying on with the old name and failing ("Forbidden").
+  const shownId = useRef<string | null>(null)
+
   const load = useCallback(async () => {
     const id = ++requestId.current
     try {
       const profile = await authApi.me()
       if (!mounted.current || id !== requestId.current) return
+      const before = shownId.current
+      if (before && profile && profile.account_id !== before) {
+        toast(
+          `You signed in as a different account (${profile.role.toLowerCase()} "${profile.username}") ` +
+          'in another tab. This browser keeps one login at a time, so this tab now uses that account. ' +
+          'Sign out and sign in again to switch back.',
+          { icon: '⚠️', duration: 10_000, id: 'account-switched' },
+        )
+      }
+      shownId.current = profile?.account_id ?? null
       setUser(profile)
       setError(null)
     } catch (err) {
@@ -66,9 +82,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Keep the app in step with the session. Without this, a token that expires,
     // or a sign-out in another tab, left the UI looking signed in until the user
     // happened to reload — and their next action failed for no visible reason.
+    // Another tab changed the stored login, or a server function refused us:
+    // read the account again.
+    const recheck = () => { void load() }
+    const onStorage = (e: StorageEvent) => { if (e.key && e.key.includes('auth-token')) recheck() }
+    const onVisible = () => { if (document.visibilityState === 'visible') recheck() }
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('ht-auth-recheck', recheck)
+    document.addEventListener('visibilitychange', onVisible)
+
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_OUT') {
         requestId.current++          // cancel anything in flight
+        shownId.current = null
         setUser(null)
         setError(null)
         setLoading(false)
@@ -80,7 +106,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // TOKEN_REFRESHED needs no work: the same user, a new access token.
     })
 
-    return () => sub.subscription.unsubscribe()
+    return () => {
+      sub.subscription.unsubscribe()
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('ht-auth-recheck', recheck)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [load])
 
   const login = async (
@@ -110,6 +141,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     requestId.current++
+    shownId.current = profile.account_id
     setUser(profile)
     setError(null)
     setLoading(false)
@@ -118,6 +150,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = async () => {
     await authApi.logout()
     requestId.current++
+    shownId.current = null
     setUser(null)
     setError(null)
   }

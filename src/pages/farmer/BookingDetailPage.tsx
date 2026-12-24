@@ -64,6 +64,12 @@ export default function BookingDetailPage() {
             <div className="space-y-3 text-sm">
               {[
                 ['Fields', booking.fields.map((f: { field_name: string }) => f.field_name).join(', ')],
+                ...booking.fields
+                  .filter((f: { crop_variety?: string | null; planting_date?: string | null }) => f.crop_variety || f.planting_date)
+                  .map((f: { field_name: string; crop_variety?: string | null; planting_date?: string | null }) => [
+                    `Crop · ${f.field_name}`,
+                    `${f.crop_variety ?? '—'}${f.planting_date ? `, planted ${formatDateIST(f.planting_date)}` : ''}`,
+                  ]),
                 ['Total Area', formatAcres(totalAcres)],
                 ['Date', formatDateIST(booking.scheduled_start)],
                 ['Time', `${formatTimeIST(booking.scheduled_start, { suffix: false })} – ${formatTimeIST(booking.scheduled_end)}`],

@@ -189,10 +189,13 @@ export const adminApi = {
   createStation: async (d: any) => {
     const { data, error } = await supabase.from('base_stations').insert({
       station_serial_no: d.station_serial_no,
+      display_name: (d.display_name ?? '').trim() || null,
       active_date: d.active_date,
       status: d.status || 'Active',
       last_known_lat: d.last_known_lat === "" ? null : Number(d.last_known_lat),
       last_known_lng: d.last_known_lng === "" ? null : Number(d.last_known_lng),
+      location_source: 'manual',
+      location_updated_at: new Date().toISOString(),
       station_live_video_url: d.station_live_video_url || null,
       minutes_per_acre: Number(d.minutes_per_acre) || 10,
       station_refill_time_mins: Number(d.station_refill_time_mins) || 5,
@@ -218,17 +221,24 @@ export const adminApi = {
     // Clean data: empty strings to null, strings to numbers for coords
     const patch: any = {}
     if (d.station_serial_no) patch.station_serial_no = d.station_serial_no
+    if (d.display_name !== undefined) patch.display_name = String(d.display_name ?? '').trim() || null
     if (d.active_date) patch.active_date = d.active_date
     if (d.station_live_video_url !== undefined) patch.station_live_video_url = d.station_live_video_url || null
     
     // Status normalization
     if (d.status) {
       const s = d.status.charAt(0).toUpperCase() + d.status.slice(1).toLowerCase()
-      patch.status = s === 'Maintenance' || s === 'Offline' ? s : 'Active'
+      patch.status = ['Maintenance', 'Offline', 'Inactive'].includes(s) ? s : 'Active'
     }
 
-    if (d.last_known_lat !== undefined) patch.last_known_lat = d.last_known_lat === "" ? null : Number(d.last_known_lat)
-    if (d.last_known_lng !== undefined) patch.last_known_lng = d.last_known_lng === "" ? null : Number(d.last_known_lng)
+    // The station's GPS owns the location. A typed position is sent only when
+    // the admin chose "Set by hand", and is then marked manual.
+    if (d.location_manual) {
+      if (d.last_known_lat !== undefined) patch.last_known_lat = d.last_known_lat === "" ? null : Number(d.last_known_lat)
+      if (d.last_known_lng !== undefined) patch.last_known_lng = d.last_known_lng === "" ? null : Number(d.last_known_lng)
+      patch.location_source = 'manual'
+      patch.location_updated_at = new Date().toISOString()
+    }
 
     // Operational params
     if (d.minutes_per_acre !== undefined) patch.minutes_per_acre = Number(d.minutes_per_acre)
@@ -433,6 +443,7 @@ export const adminApi = {
   updateOperator: (id: string, d: {
     full_name?: string; mobile_number?: string; email?: string | null
     address?: string | null; assigned_base_station_id?: number | null
+    station_ids?: number[]
     password?: string
   }) => authPost('admin-users', { action: 'update', id, ...d }),
 
@@ -450,7 +461,7 @@ export const adminApi = {
         farmers(full_name, mobile_number),
         drones(drone_serial_no),
         base_stations(station_id, station_serial_no),
-        booking_fields(spray_order, fields(field_id, field_name, area_acres)),
+        booking_fields(spray_order, crop_variety, planting_date, fields(field_id, field_name, area_acres)),
         job_configurations(*)
       `)
       .order('scheduled_start', { ascending: false })

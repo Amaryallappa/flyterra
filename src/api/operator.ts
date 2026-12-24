@@ -54,6 +54,13 @@ async function staffRpc(fn: string, args: Record<string, unknown>) {
 }
 
 export const operatorApi = {
+  /** The base stations the signed-in operator works at (admin: all). */
+  myStationIds: async (): Promise<number[]> => {
+    const { data, error } = await supabase.rpc('my_station_ids')
+    if (error) throw error
+    return ((data ?? []) as Array<number | { my_station_ids: number }>).map((r) => typeof r === 'number' ? r : r.my_station_ids)
+  },
+
   // ── Fields ──────────────────────────────────────────────────────────────
 
   listPendingFields: async () => {
@@ -98,12 +105,17 @@ export const operatorApi = {
   listStations: async () => {
     // last_known_lat/lng are needed by the mission planner: the base→field
     // transit starts at the station's landing pad, not at the field.
-    const { data, error } = await supabase
-      .from('base_stations')
-      .select('station_id, station_serial_no, status, last_known_lat, last_known_lng')
-      .order('station_serial_no', { ascending: true })
+    // Only the stations this operator works at (an admin gets all of them).
+    const [{ data, error }, mine] = await Promise.all([
+      supabase
+        .from('base_stations')
+        .select('station_id, station_serial_no, display_name, status, last_known_lat, last_known_lng')
+        .order('station_serial_no', { ascending: true }),
+      operatorApi.myStationIds(),
+    ])
     if (error) throw error
-    return data ?? []
+    const ids = new Set(mine)
+    return (data ?? []).filter((s) => ids.has(s.station_id) && s.status !== 'Inactive')
   },
 
   /** Upload three generated `.waypoints` documents and verify the field in one
@@ -197,7 +209,7 @@ export const operatorApi = {
       .select(`
         booking_id, service_status, scheduled_start, scheduled_end,
         total_cost, created_at,
-        booking_fields(spray_order, fields(field_id, field_name, area_acres)),
+        booking_fields(spray_order, crop_variety, planting_date, fields(field_id, field_name, area_acres)),
         drones(drone_id, drone_serial_no, drone_companion_url),
         base_stations(station_id, station_serial_no, status)
       `)
@@ -208,7 +220,7 @@ export const operatorApi = {
     if (error) throw error
 
     return (data ?? []).map((b) => {
-      const fields = (b.booking_fields as unknown as Array<{ spray_order: number; fields: { field_id: number; field_name: string; area_acres: number } }>) ?? []
+      const fields = (b.booking_fields as unknown as Array<{ spray_order: number; crop_variety: string | null; planting_date: string | null; fields: { field_id: number; field_name: string; area_acres: number } }>) ?? []
       const totalAcres = fields.reduce((s, f) => s + Number(f.fields?.area_acres ?? 0), 0)
       const drone = b.drones as unknown as { drone_id: number; drone_serial_no: string; drone_companion_url: string | null } | null
       const station = b.base_stations as unknown as { station_id: number; station_serial_no: string; status: string } | null
@@ -220,6 +232,9 @@ export const operatorApi = {
         total_cost: b.total_cost,
         total_acres: totalAcres,
         field_count: fields.length,
+        crops: fields.map((f) => ({
+          field_name: f.fields?.field_name ?? '', crop_variety: f.crop_variety, planting_date: f.planting_date,
+        })),
         created_at: b.created_at,
         drone_id: drone?.drone_id ?? null,
         drone_serial_no: drone?.drone_serial_no ?? null,
@@ -239,7 +254,7 @@ export const operatorApi = {
       .select(`
         booking_id, service_status, scheduled_start, scheduled_end,
         total_cost, created_at,
-        booking_fields(spray_order, fields(field_id, field_name, area_acres)),
+        booking_fields(spray_order, crop_variety, planting_date, fields(field_id, field_name, area_acres)),
         drones(drone_id, drone_serial_no, drone_companion_url),
         base_stations(station_id, station_serial_no, status)
       `)
@@ -251,7 +266,7 @@ export const operatorApi = {
     if (error) throw error
 
     return (data ?? []).map((b) => {
-      const fields = (b.booking_fields as unknown as Array<{ spray_order: number; fields: { field_id: number; field_name: string; area_acres: number } }>) ?? []
+      const fields = (b.booking_fields as unknown as Array<{ spray_order: number; crop_variety: string | null; planting_date: string | null; fields: { field_id: number; field_name: string; area_acres: number } }>) ?? []
       const totalAcres = fields.reduce((s, f) => s + Number(f.fields?.area_acres ?? 0), 0)
       const drone = b.drones as unknown as { drone_id: number; drone_serial_no: string; drone_companion_url: string | null } | null
       const station = b.base_stations as unknown as { station_id: number; station_serial_no: string; status: string } | null
@@ -263,6 +278,9 @@ export const operatorApi = {
         total_cost: b.total_cost,
         total_acres: totalAcres,
         field_count: fields.length,
+        crops: fields.map((f) => ({
+          field_name: f.fields?.field_name ?? '', crop_variety: f.crop_variety, planting_date: f.planting_date,
+        })),
         created_at: b.created_at,
         drone_id: drone?.drone_id ?? null,
         drone_serial_no: drone?.drone_serial_no ?? null,
@@ -296,7 +314,7 @@ export const operatorApi = {
       .select(`
         booking_id, service_status, scheduled_start, scheduled_end,
         total_cost, created_at,
-        booking_fields(spray_order, fields(field_id, field_name, area_acres)),
+        booking_fields(spray_order, crop_variety, planting_date, fields(field_id, field_name, area_acres)),
         drones(drone_id, drone_serial_no, drone_companion_url),
         base_stations(station_id, station_serial_no, status)
       `)
@@ -307,7 +325,7 @@ export const operatorApi = {
     if (error) throw error
 
     return (data ?? []).map((b) => {
-      const fields = (b.booking_fields as unknown as Array<{ spray_order: number; fields: { field_id: number; field_name: string; area_acres: number } }>) ?? []
+      const fields = (b.booking_fields as unknown as Array<{ spray_order: number; crop_variety: string | null; planting_date: string | null; fields: { field_id: number; field_name: string; area_acres: number } }>) ?? []
       const totalAcres = fields.reduce((s, f) => s + Number(f.fields?.area_acres ?? 0), 0)
       const drone = b.drones as unknown as { drone_id: number; drone_serial_no: string; drone_companion_url: string | null } | null
       const station = b.base_stations as unknown as { station_id: number; station_serial_no: string; status: string } | null
@@ -319,6 +337,9 @@ export const operatorApi = {
         total_cost: b.total_cost,
         total_acres: totalAcres,
         field_count: fields.length,
+        crops: fields.map((f) => ({
+          field_name: f.fields?.field_name ?? '', crop_variety: f.crop_variety, planting_date: f.planting_date,
+        })),
         created_at: b.created_at,
         drone_id: drone?.drone_id ?? null,
         drone_serial_no: drone?.drone_serial_no ?? null,

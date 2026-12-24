@@ -91,6 +91,8 @@ export interface BookingCreatePayload {
   chemicals:        Array<{ chemical_id: number; ml_per_acre: number }>
   /** The total the farmer was shown. The server refuses if it has changed. */
   quoted_total_paise: number
+  /** Crop variety and date of plantation for every field. */
+  field_details:    Array<{ field_id: number; crop_variety: string; planting_date: string }>
 }
 
 export interface RazorpayOrder {
@@ -116,7 +118,7 @@ export interface BookingListItem {
   total_acres:     number
   field_count:     number
   created_at:      string
-  booking_fields:  Array<{ spray_order: number; fields: { field_id: number; field_name: string; area_acres: number } | null }>
+  booking_fields:  Array<{ spray_order: number; crop_variety?: string | null; planting_date?: string | null; fields: { field_id: number; field_name: string; area_acres: number } | null }>
 }
 
 export interface BookingDetail {
@@ -133,7 +135,7 @@ export interface BookingDetail {
   total_acres:     number
   notes:           string | null
   created_at:      string
-  fields:          Array<{ field_id: number; field_name: string; area_acres: number }>
+  fields:          Array<{ field_id: number; field_name: string; area_acres: number; crop_variety?: string | null; planting_date?: string | null }>
   drones:          { drone_serial_no: string; price_per_acre: number } | null
   base_stations:   { station_serial_no: string } | null
   t_req_breakdown: {
@@ -215,7 +217,7 @@ export const bookingsApi = {
       .select(`
         booking_id, service_status, scheduled_start, scheduled_end,
         total_cost, created_at,
-        booking_fields(spray_order, fields(field_id, field_name, area_acres))
+        booking_fields(spray_order, crop_variety, planting_date, fields(field_id, field_name, area_acres))
       `)
       .eq('farmer_id', session.user.id) // Only show the logged-in user's bookings
       .order('scheduled_start', { ascending: false })
@@ -243,7 +245,7 @@ export const bookingsApi = {
       .select(`
         booking_id, service_status, scheduled_start, scheduled_end,
         actual_start, actual_end, total_cost, price_breakdown, notes, created_at,
-        booking_fields(spray_order, fields(field_id, field_name, area_acres)),
+        booking_fields(spray_order, crop_variety, planting_date, fields(field_id, field_name, area_acres)),
         drones(drone_serial_no, price_per_acre, minutes_per_acre, base_setup_time_mins, station_refill_time_mins),
         base_stations(station_serial_no, price_per_acre, minutes_per_acre, base_setup_time_mins, station_refill_time_mins),
         job_configurations(*)
@@ -258,6 +260,8 @@ export const bookingsApi = {
       field_id: bf.fields?.field_id,
       field_name: bf.fields?.field_name,
       area_acres: Number(bf.fields?.area_acres || 0),
+      crop_variety: (bf.crop_variety ?? null) as string | null,
+      planting_date: (bf.planting_date ?? null) as string | null,
     }))
     const totalAcres = fields.reduce((s, f) => s + f.area_acres, 0)
     const drone = data.drones as any

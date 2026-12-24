@@ -1,4 +1,4 @@
-import { AuthShell, PortalLinks } from './AuthShell'
+import { AuthShell } from './AuthShell'
 import { SignInForm } from './SignInForm'
 
 export default function OperatorLoginPage() {
@@ -11,12 +11,11 @@ export default function OperatorLoginPage() {
           Pilot portal
         </span>
       }
-      footer={<PortalLinks exclude="operator" />}
     >
       <SignInForm
         role="Operator"
         redirectTo="/operator"
-        emailPlaceholder="operator@hecterra.in"
+        emailPlaceholder="you@example.com"
         successMessage="Signed in"
       />
     </AuthShell>

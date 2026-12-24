@@ -1,5 +1,5 @@
 import { ShieldCheck } from 'lucide-react'
-import { AuthShell, PortalLinks } from './AuthShell'
+import { AuthShell } from './AuthShell'
 import { SignInForm } from './SignInForm'
 
 export default function AdminLoginPage() {
@@ -12,12 +12,11 @@ export default function AdminLoginPage() {
           <ShieldCheck size={12} aria-hidden /> Admin console
         </span>
       }
-      footer={<PortalLinks exclude="admin" />}
     >
       <SignInForm
         role="Admin"
         redirectTo="/admin"
-        emailPlaceholder="admin@hecterra.in"
+        emailPlaceholder="you@example.com"
         successMessage="Signed in"
       />
     </AuthShell>

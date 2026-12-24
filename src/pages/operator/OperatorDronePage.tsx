@@ -655,8 +655,8 @@ function DroneCockpit({ drone, issuedBy }: { drone: Drone; issuedBy: string | nu
   })
 
   const { data: rules } = useQuery({
-    queryKey: ['drone-rules'],
-    queryFn: () => rulesApi.get(),
+    queryKey: ['drone-rules', 'drone', drone.drone_id],
+    queryFn: () => rulesApi.forDrone(drone.drone_id),
     staleTime: 10 * 60_000,
   })
 
@@ -1026,18 +1026,15 @@ function DroneCockpit({ drone, issuedBy }: { drone: Drone; issuedBy: string | nu
 
 export default function OperatorDronePage() {
   const { user } = useAuth()
-  const stationId = user?.assigned_base_station_id ?? null
-
+  const isOperator = user?.role === 'Operator'
   const { data: allDrones = [], isLoading, isError, error, refetch } = useQuery<Drone[]>({
     queryKey: ['operator-drones'],
     queryFn: operatorApi.getDrones,
     refetchInterval: 30_000,
   })
 
-  // Show only drones assigned to this operator's station
-  const drones = stationId
-    ? allDrones.filter((d) => d.station_id === stationId)
-    : allDrones
+  // The database returns only the drones at this operator's stations.
+  const drones = allDrones
 
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const selectedDrone = drones.find((d) => d.drone_id === selectedId) ?? null
@@ -1065,16 +1062,16 @@ export default function OperatorDronePage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-900">
-          {stationId ? 'My Drones' : 'Drones'} ({drones.length})
+          {isOperator ? 'My Drones' : 'Drones'} ({drones.length})
         </h1>
-        {stationId && (
-          <span className="text-sm text-gray-400">Station #{stationId}</span>
+        {isOperator && (
+          <span className="text-sm text-gray-400">Drones at your base stations</span>
         )}
       </div>
 
       {drones.length === 0 ? (
         <div className="bg-white rounded-xl border border-gray-100 p-12 text-center text-gray-400">
-          <p className="font-medium">{stationId ? 'No drones assigned to your station' : 'No drones yet'}</p>
+          <p className="font-medium">{isOperator ? 'No drones at your base stations' : 'No drones yet'}</p>
           <p className="text-sm mt-1">An admin can add one under Admin, Drones.</p>
         </div>
       ) : (

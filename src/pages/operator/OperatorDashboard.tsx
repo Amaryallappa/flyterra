@@ -48,8 +48,10 @@ function FitOnce({ points }: { points: Array<[number, number]> }) {
 }
 
 export default function OperatorDashboard() {
-  const { user } = useAuth()
-  const stationId = user?.assigned_base_station_id ?? null
+  // The database already limits an operator to their own stations; this list
+  // is only used to pick which stations to draw on the map.
+  const myQ = useQuery({ queryKey: ['my-station-ids'], queryFn: operatorApi.myStationIds, staleTime: 60_000 })
+  const myIds = myQ.data ? new Set(myQ.data) : null
 
   const jobsQ     = useQuery({ queryKey: ['op-today'],   queryFn: operatorApi.getTodayJobs, refetchInterval: 30_000 })
   const pendingQ  = useQuery({ queryKey: ['op-pending'], queryFn: operatorApi.listPendingFields })
@@ -74,7 +76,7 @@ export default function OperatorDashboard() {
   )
 
   const todayJobs: TodayJob[] = jobsQ.data
-  const mine = (id: number | null) => stationId == null || id === stationId
+  const mine = (id: number | null) => myIds == null || (id != null && myIds.has(id))
   const drones = new Map<number, string>((dronesQ.data ?? [])
     .filter((d) => mine(d.station_id))
     .map((d): [number, string] => [d.drone_id, d.drone_serial_no]))

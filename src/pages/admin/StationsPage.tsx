@@ -23,7 +23,10 @@ import { formatDateIST, formatDateTimeIST } from '@/utils/format'
 
 interface Station {
   station_id: number; station_serial_no: string; status: string
+  display_name: string | null
   active_date: string; last_known_lat: number | null; last_known_lng: number | null
+  location_source?: 'manual' | 'gps' | null
+  location_updated_at?: string | null
   minutes_per_acre: number; station_refill_time_mins: number
   base_setup_time_mins: number; operation_mode: string
   price_per_acre: number; daily_start_time: string; daily_end_time: string
@@ -50,6 +53,7 @@ interface StationHealth {
 
 const NEW_STATION = {
   station_serial_no: '',
+  display_name: '',
   active_date: '',
   status: 'Active',
   minutes_per_acre: 10,
@@ -73,6 +77,7 @@ function statusBadge(s: string) {
     <span className={
       s === 'Active' ? 'badge-green'
       : s === 'Maintenance' ? 'badge-yellow'
+      : s === 'Inactive' ? 'badge-gray'
       : 'badge-red'
     }>{s}</span>
   )
@@ -173,7 +178,7 @@ function StationHealthModal({ station, onClose }: { station: Station; onClose: (
               <Activity size={18} className="text-blue-500" />
             </div>
             <div>
-              <h2 className="font-bold text-gray-900">{station.station_serial_no}</h2>
+              <h2 className="font-bold text-gray-900">{station.station_serial_no}{station.display_name ? <span className="font-normal text-gray-500"> · {station.display_name}</span> : null}</h2>
               <p className="text-xs text-gray-400">Station #{station.station_id} — Health</p>
             </div>
           </div>
@@ -318,6 +323,46 @@ function StationHealthModal({ station, onClose }: { station: Station; onClose: (
   )
 }
 
+/** Where the station's map position comes from: its own GPS, or typed by hand. */
+function GpsLocationNote({ station, gps }: { station: Station | null; gps: StationState | null }) {
+  const hhmm = (t?: string | null) => t ? formatDateTimeIST(t) : '—'
+  const fixOk = gps?.gps_lat != null && gps?.gps_lng != null
+  const goodFix = fixOk && (gps?.gps_sats ?? 0) >= 6 && (gps?.gps_hdop ?? 99) < 2
+  if (!station) {
+    return (
+      <p className="text-xs text-gray-500 mb-2">
+        Type the position for now. When the station is switched on, its GPS sets the location by itself.
+      </p>
+    )
+  }
+  return (
+    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3 mb-2 text-sm space-y-1">
+      {station.location_source === 'gps' && station.last_known_lat != null ? (
+        <p className="text-gray-800">
+          <span className="font-semibold text-green-700">From station GPS:</span>{' '}
+          {station.last_known_lat.toFixed(6)}, {station.last_known_lng?.toFixed(6)}
+          {' · updated '}{hhmm(station.location_updated_at)}
+        </p>
+      ) : (
+        <p className="text-gray-800">
+          <span className="font-semibold text-amber-700">Set by hand:</span>{' '}
+          {station.last_known_lat != null
+            ? `${station.last_known_lat.toFixed(6)}, ${station.last_known_lng?.toFixed(6)}`
+            : 'no position yet'}
+          {' · '}the GPS will replace this once it has a good fix
+        </p>
+      )}
+      <p className="text-xs text-gray-500">
+        {fixOk
+          ? <>GPS now: {gps!.gps_lat!.toFixed(6)}, {gps!.gps_lng!.toFixed(6)} · {gps!.gps_sats ?? 0} satellites
+              {gps!.gps_hdop != null ? ` · HDOP ${Number(gps!.gps_hdop).toFixed(1)}` : ''}
+              {' · '}{goodFix ? 'good fix' : 'weak fix (needs 6+ satellites)'} · {hhmm(gps!.gps_fix_at)}</>
+          : 'GPS now: no fix from the station yet.'}
+      </p>
+    </div>
+  )
+}
+
 // Fix default marker icon
 // @ts-expect-error icon fix
 delete L.Icon.Default.prototype._getIconUrl;
@@ -455,6 +500,16 @@ export default function StationsPage() {
   const opMode = watch('operation_mode') || 'Spray'
 
   const [mapOpen, setMapOpen] = useState(false)
+  // "Set by hand (no GPS fix)": typing a position is only for a station whose
+  // GPS has no fix yet. The station's GPS overwrites it once it has one.
+  const [manualLoc, setManualLoc] = useState(false)
+  const gpsQ = useQuery({
+    queryKey: ['station-gps', editing?.station_id],
+    queryFn: () => telemetryApi.getStationState(editing!.station_id),
+    enabled: showForm && !!editing,
+    refetchInterval: showForm && editing ? 10_000 : false,
+  })
+  const gpsNow = gpsQ.data
 
   const create = useMutation({
     mutationFn: (d: any) => {
@@ -471,6 +526,7 @@ export default function StationsPage() {
         pad_charge_stop_before_arm_s: Number(d.pad_charge_stop_before_arm_s),
         last_known_lat: d.last_known_lat === "" ? null : Number(d.last_known_lat),
         last_known_lng: d.last_known_lng === "" ? null : Number(d.last_known_lng),
+        location_manual: !editing || manualLoc,
       }
       return editing ? adminApi.updateStation(editing.station_id, payload) : adminApi.createStation(payload)
     },
@@ -488,8 +544,12 @@ export default function StationsPage() {
     onError: (err) => toast.error(apiErrorMsg(err, 'Could not delete the station')),
   })
 
-  const openAdd = () => { setEditing(null); reset(NEW_STATION); setShowForm(true) }
-  const openEdit = (s: Station) => { setEditing(s); reset(s); setShowForm(true) }
+  const openAdd = () => { setEditing(null); reset(NEW_STATION); setManualLoc(true); setMapOpen(false); setShowForm(true) }
+  const openEdit = (s: Station) => {
+    setEditing(s); reset(s); setMapOpen(false)
+    setManualLoc(s.location_source !== 'gps' && s.last_known_lat == null)
+    setShowForm(true)
+  }
 
   const location = (s: Station) => s.last_known_lat != null && s.last_known_lng != null
     ? `${s.last_known_lat.toFixed(4)}, ${s.last_known_lng.toFixed(4)}`
@@ -537,11 +597,17 @@ export default function StationsPage() {
                 </div>
               </div>
 
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Name farmers see</label>
+                <input {...register('display_name')} className="input" placeholder="Village name, e.g. Honaga" maxLength={40} />
+                <p className="text-xs text-gray-500 mt-1">Shown on the farmer's map instead of the serial number.</p>
+              </div>
+
               {editing && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
                   <select {...register('status')} className="input">
-                    <option>Active</option><option>Maintenance</option><option>Offline</option>
+                    <option>Active</option><option>Maintenance</option><option>Offline</option><option>Inactive</option>
                   </select>
                 </div>
               )}
@@ -644,15 +710,30 @@ export default function StationsPage() {
               <div className="border-t border-gray-100 pt-4">
                 <div className="flex items-center justify-between mb-2">
                   <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">Location</p>
-                  <button type="button" onClick={() => setMapOpen(!mapOpen)} className="text-brand-600 text-xs font-medium hover:underline">
-                    {mapOpen ? 'Hide Map' : 'Select on Map'}
-                  </button>
+                  {manualLoc && (
+                    <button type="button" onClick={() => setMapOpen(!mapOpen)} className="text-brand-600 text-xs font-medium hover:underline">
+                      {mapOpen ? 'Hide Map' : 'Select on Map'}
+                    </button>
+                  )}
                 </div>
-                <div className="grid grid-cols-2 gap-3 mb-3">
-                  <input {...register('last_known_lat')} type="number" step="any" className="input" placeholder="Lat" />
-                  <input {...register('last_known_lng')} type="number" step="any" className="input" placeholder="Lng" />
-                </div>
-                {mapOpen && (
+                <GpsLocationNote station={editing} gps={gpsNow ?? null} />
+                <label className="flex items-center gap-2 text-sm text-gray-700 mb-3">
+                  <input type="checkbox" checked={manualLoc}
+                    onChange={(e) => { setManualLoc(e.target.checked); if (!e.target.checked) setMapOpen(false) }} />
+                  Set by hand (no GPS fix)
+                </label>
+                {manualLoc && (
+                  <>
+                    <div className="grid grid-cols-2 gap-3 mb-2">
+                      <input {...register('last_known_lat')} type="number" step="any" className="input" placeholder="Lat" />
+                      <input {...register('last_known_lng')} type="number" step="any" className="input" placeholder="Lng" />
+                    </div>
+                    <p className="text-xs text-gray-500 mb-3">
+                      Use this only until the station's GPS has a fix. Once it has one, the GPS position replaces what you type.
+                    </p>
+                  </>
+                )}
+                {manualLoc && mapOpen && (
                   <MapPicker lat={parseFloat(lat)} lng={parseFloat(lng)} onChange={(lt, lg) => {
                     setValue('last_known_lat', lt)
                     setValue('last_known_lng', lg)
@@ -685,7 +766,7 @@ export default function StationsPage() {
                 <div className="min-w-0">
                   <p className="font-medium text-gray-900 truncate">{s.station_serial_no}</p>
                   <p className="text-xs text-gray-500">
-                    {location(s) ?? 'No location'} · Active since {formatDateIST(s.active_date)}
+                    {location(s) ?? 'No location'}{s.location_source === 'gps' ? ' (GPS)' : ''} · Active since {formatDateIST(s.active_date)}
                   </p>
                 </div>
                 {statusBadge(s.status)}
@@ -710,7 +791,10 @@ export default function StationsPage() {
                   <Table.Row key={s.station_id}>
                     <Table.Cell sticky className="font-medium">{s.station_serial_no}</Table.Cell>
                     <Table.Cell>{statusBadge(s.status)}</Table.Cell>
-                    <Table.Cell className="whitespace-nowrap">{location(s) ?? '—'}</Table.Cell>
+                    <Table.Cell className="whitespace-nowrap">
+                      {location(s) ?? '—'}
+                      {s.location_source === 'gps' && <span className="badge-green ml-2">GPS</span>}
+                    </Table.Cell>
                     <Table.Cell className="whitespace-nowrap">{formatDateIST(s.active_date)}</Table.Cell>
                     <Table.Cell>{actions(s)}</Table.Cell>
                   </Table.Row>

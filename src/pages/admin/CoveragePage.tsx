@@ -84,8 +84,15 @@ function FlyTo({ position, zoom }: { position: [number, number] | null; zoom: nu
 /* ----------------------------------------------------- capacity editor */
 
 function StationRow({
-  s, maxRadiusM, onSaved,
-}: { s: StationCoverage; maxRadiusM: number | null; onSaved: () => void }) {
+  s, onSaved,
+}: { s: StationCoverage; onSaved: () => void }) {
+  // the shortest "max distance from base" of the drones at this station
+  const rulesQ = useQuery({
+    queryKey: ['drone-rules', 'station', s.station_id],
+    queryFn: () => rulesApi.forStation(s.station_id), staleTime: 5 * 60_000,
+  })
+  const maxRadiusM = rulesQ.data?.max_distance_from_base_m != null
+    ? Number(rulesQ.data.max_distance_from_base_m) : null
   const [acres, setAcres] = useState(String(Number(s.service_capacity_acres)))
   const [accepts, setAccepts] = useState(s.accepts_new_fields)
   useEffect(() => {
@@ -208,10 +215,6 @@ export default function CoveragePage() {
   const stationsQ = useQuery({ queryKey: ['station-coverage'], queryFn: listStationCoverage })
   const requestsQ = useQuery({ queryKey: ['coverage-requests'], queryFn: listCoverageRequests })
   const fieldsQ = useQuery({ queryKey: ['coverage-fields'], queryFn: listAssignedFields })
-  const rulesQ = useQuery({ queryKey: ['drone-rules'], queryFn: rulesApi.get, staleTime: 5 * 60_000 })
-
-  const maxRadius = rulesQ.data?.max_distance_from_base_m != null
-    ? Number(rulesQ.data.max_distance_from_base_m) : null
 
   const stations = stationsQ.data ?? []
   const requests = requestsQ.data ?? []
@@ -406,7 +409,7 @@ export default function CoveragePage() {
         ) : (
           <div className="space-y-3 mt-3">
             {stations.map((s) => (
-              <StationRow key={s.station_id} s={s} maxRadiusM={maxRadius} onSaved={refreshAll} />
+              <StationRow key={s.station_id} s={s} onSaved={refreshAll} />
             ))}
           </div>
         )}

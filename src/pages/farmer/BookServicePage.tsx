@@ -35,6 +35,17 @@ interface WizardState {
   slotResponse:     SlotResponse | null
   drone_id:         number | null
   station_id:       number | null
+  /** crop variety and date of plantation, per field */
+  cropInfo:         Record<number, { variety: string; planted: string }>
+}
+
+/** Today's date in India, as YYYY-MM-DD. */
+function todayIst(): string {
+  return new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
+}
+
+function cropInfoOk(c: { variety: string; planted: string } | undefined): boolean {
+  return !!c && c.variety.trim().length >= 2 && /^\d{4}-\d{2}-\d{2}$/.test(c.planted) && c.planted <= todayIst()
 }
 
 const EMPTY_CART: CartridgeConfig = {
@@ -117,6 +128,7 @@ export default function BookServicePage() {
   const [step, setStep] = useState(0)
   const [state, setState] = useState<WizardState>({
     selectedFields: [],
+    cropInfo: {},
     date: toISTDateInput(),
     selections: [],
     selectedSlot: null,
@@ -279,6 +291,11 @@ export default function BookServicePage() {
       station_id:       state.station_id!,
       chemicals:        state.selections.map((s) => ({ chemical_id: s.chemical_id, ml_per_acre: n(s.ml_per_acre) })),
       quoted_total_paise: liveQuote!.total_paise,
+      field_details: state.selectedFields.map((id) => ({
+        field_id: id,
+        crop_variety: (state.cropInfo[id]?.variety ?? '').trim(),
+        planting_date: state.cropInfo[id]?.planted ?? '',
+      })),
     }),
     onSuccess: (summary) => {
       setOldTotal(null)
@@ -364,11 +381,19 @@ export default function BookServicePage() {
     .filter((x): x is { chem: Chemical; rate: number } =>
       !!x.chem && outsideLabelRate(x.chem, x.rate))
 
+  const setCrop = (fieldId: number, patch: Partial<{ variety: string; planted: string }>) =>
+    setState((s) => ({
+      ...s,
+      cropInfo: { ...s.cropInfo, [fieldId]: { ...(s.cropInfo[fieldId] ?? { variety: '', planted: '' }), ...patch } },
+    }))
+
   const next = () => setStep((s) => Math.min(s + 1, 3))
   const prev = () => setStep((s) => Math.max(s - 1, 0))
 
   const canNext = () => {
-    if (step === 0) return state.selectedFields.length > 0
+    if (step === 0) {
+      return state.selectedFields.length > 0 && state.selectedFields.every((id) => cropInfoOk(state.cropInfo[id]))
+    }
     if (step === 1) {
       return state.selections.length > 0 && state.selections.every((s) =>
         n(s.ml_per_acre) > 0 && !aboveMaximum(chemById.get(s.chemical_id), n(s.ml_per_acre)))
@@ -542,6 +567,30 @@ export default function BookServicePage() {
                             <div className="flex-1">
                               <p className="font-medium text-gray-900">{f.field_name}</p>
                               <p className="text-sm text-gray-500">{f.crop_type} · {n(f.area_acres).toFixed(2)} acres</p>
+                              {selected && (
+                                <div className="mt-3 grid sm:grid-cols-2 gap-3">
+                                  <div className="block text-xs font-medium text-gray-700">
+                                    Crop variety <span className="text-red-500">*</span>
+                                    <input className="input mt-1 text-sm" maxLength={60}
+                                      placeholder="e.g. Sona Masuri"
+                                      aria-label={`Crop variety for ${f.field_name}`}
+                                      value={state.cropInfo[f.field_id]?.variety ?? ''}
+                                      onChange={(e) => setCrop(f.field_id, { variety: e.target.value })} />
+                                  </div>
+                                  <div className="block text-xs font-medium text-gray-700">
+                                    Date of plantation <span className="text-red-500">*</span>
+                                    <input type="date" className="input mt-1 text-sm" max={todayIst()}
+                                      aria-label={`Date of plantation for ${f.field_name}`}
+                                      value={state.cropInfo[f.field_id]?.planted ?? ''}
+                                      onChange={(e) => setCrop(f.field_id, { planted: e.target.value })} />
+                                  </div>
+                                  {!cropInfoOk(state.cropInfo[f.field_id]) && (
+                                    <p className="sm:col-span-2 text-xs text-amber-700">
+                                      Enter the crop variety and the date of plantation (not in the future) to continue.
+                                    </p>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           </label>
                         )

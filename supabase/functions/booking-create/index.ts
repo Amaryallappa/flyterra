@@ -11,6 +11,7 @@
  *   chemicals: { chemical_id, ml_per_acre }[],
  *   quoted_total_paise,             // the total the farmer was shown
  *   cartridge_config?: { c1_ml_per_acre ... c5_ml_per_acre },
+ *   field_details: { field_id, crop_variety, planting_date ("YYYY-MM-DD") }[],  // one per field
  *   farmer_id?                      // staff only, when quoting for a customer
  * }
  * Response: { temp_ref_id, scheduled_start, scheduled_end, total_cost, razorpay }
@@ -148,6 +149,24 @@ export const handler = async (event: NetlifyEvent) => {
     return json(422, { detail: 'Missing required fields' })
   }
 
+  // Crop variety and date of plantation are required for every field.
+  const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
+  const details = new Map<number, { crop_variety: string; planting_date: string }>()
+  for (const d of (Array.isArray(body.field_details) ? body.field_details : []) as Array<Record<string, unknown>>) {
+    const id = Number(d?.field_id)
+    const variety = String(d?.crop_variety ?? '').trim().slice(0, 60)
+    const planted = String(d?.planting_date ?? '')
+    if (fieldIds.includes(id) && variety.length >= 2 && /^\d{4}-\d{2}-\d{2}$/.test(planted) && planted <= today) {
+      details.set(id, { crop_variety: variety, planting_date: planted })
+    }
+  }
+  if (fieldIds.some((id) => !details.has(id))) {
+    return json(422, {
+      detail: 'Enter the crop variety and the date of plantation (not in the future) for every field.',
+      reason: 'crop_details_missing',
+    })
+  }
+
   // A farmer is always the person on the token. Staff may quote for a customer.
   const ownership = await assertFieldsVisibleTo(supabase, caller, fieldIds)
   if (ownership) return denied(ownership)
@@ -278,6 +297,7 @@ export const handler = async (event: NetlifyEvent) => {
     cartridge_config: doses,
     chemicals,
     price_breakdown: quote,
+    field_details: fieldIds.map((id) => ({ field_id: id, ...details.get(id)! })),
   })
   if (saveErr) {
     // Without the stored quote a payment could not become a booking, so do not offer to pay.

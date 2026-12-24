@@ -55,25 +55,3 @@ export function AuthShell({
     </div>
   )
 }
-
-/** The row of links to the other portals, identical on all three sign-in pages. */
-export function PortalLinks({ exclude }: { exclude: 'farmer' | 'operator' | 'admin' }) {
-  const links = [
-    { key: 'farmer', to: '/login', label: 'Farmer sign-in' },
-    { key: 'operator', to: '/operator/login', label: 'Operator portal' },
-    { key: 'admin', to: '/admin/login', label: 'Admin console' },
-  ].filter((l) => l.key !== exclude)
-
-  return (
-    <div className="flex items-center justify-center gap-4 text-xs text-neutral-600">
-      {links.map((l, i) => (
-        <span key={l.key} className="flex items-center gap-4">
-          {i > 0 && <span aria-hidden className="text-neutral-300">•</span>}
-          <Link to={l.to} className="hover:text-neutral-900 hover:underline transition-colors rounded">
-            {l.label}
-          </Link>
-        </span>
-      ))}
-    </div>
-  )
-}

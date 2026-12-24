@@ -196,10 +196,39 @@ export const verificationApi = {
 }
 
 export const rulesApi = {
+  /** The global row: the starting values a new drone copies. */
   async get(): Promise<DroneRules | null> {
     const rows = unwrap<DroneRules[]>(await supabase.from('drone_rules').select('*')
       .eq('scope', 'global').limit(1))
     return rows?.[0] ?? null
+  },
+  /** One drone's own rules (Admin -> Drones -> edit), else the global row. */
+  async forDrone(droneId: number | null | undefined): Promise<DroneRules | null> {
+    if (droneId != null) {
+      const rows = unwrap<DroneRules[]>(await supabase.from('drone_rules').select('*')
+        .eq('scope', 'drone').eq('drone_id', droneId).limit(1))
+      if (rows?.[0]) return rows[0]
+    }
+    return rulesApi.get()
+  },
+  /** The rules of the first active drone at a station, else the global row. */
+  async forStation(stationId: number | null | undefined): Promise<DroneRules | null> {
+    if (stationId != null) {
+      const drones = unwrap<Array<{ drone_id: number }>>(await supabase.from('drones').select('drone_id')
+        .eq('station_id', stationId).eq('status', 'Active').order('drone_id').limit(1))
+      if (drones?.[0]) return rulesApi.forDrone(drones[0].drone_id)
+    }
+    return rulesApi.get()
+  },
+  /** Save one drone's rules (creates its row if it has none). */
+  async saveForDrone(droneId: number, patch: Partial<DroneRules>): Promise<void> {
+    const existing = unwrap<Array<{ rule_id: number }>>(await supabase.from('drone_rules').select('rule_id')
+      .eq('scope', 'drone').eq('drone_id', droneId).limit(1))
+    if (existing?.[0]) {
+      unwrap(await supabase.from('drone_rules').update(patch).eq('rule_id', existing[0].rule_id).select())
+    } else {
+      unwrap(await supabase.from('drone_rules').insert({ ...patch, scope: 'drone', drone_id: droneId }).select())
+    }
   },
   async save(id: number, patch: Partial<DroneRules>): Promise<DroneRules> {
     return unwrap<DroneRules>(await supabase.from('drone_rules').update(patch)

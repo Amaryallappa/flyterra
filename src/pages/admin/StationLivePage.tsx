@@ -19,7 +19,7 @@ import 'leaflet/dist/leaflet.css'
 import {
   Loader2, Radio, AlertTriangle, Droplets, FlaskConical, Fan, DoorOpen, DoorClosed,
   BatteryCharging, Plane, Gauge, Navigation, CheckCircle2, Clock, CircleDashed,
-  ArrowLeft, Wifi, WifiOff, SprayCan, Scale, Activity, PlugZap,
+  ArrowLeft, Wifi, WifiOff, SprayCan, Scale, Activity, PlugZap, MapPin,
 } from 'lucide-react'
 import {
   telemetryApi, subscribeStationState, subscribeDroneState, subscribeStationOperations,
@@ -275,7 +275,10 @@ export default function StationLivePage() {
     queryFn: () => telemetryApi.listDispenses(stationId, DOSE_FEED_MAX),
     enabled: Number.isFinite(stationId),
   })
-  const rulesQ = useQuery({ queryKey: ['drone-rules'], queryFn: rulesApi.get, staleTime: 5 * 60_000 })
+  const rulesQ = useQuery({
+    queryKey: ['drone-rules', 'station', stationId],
+    queryFn: () => rulesApi.forStation(stationId), staleTime: 5 * 60_000,
+  })
 
   /* ------------------------------- live mirrors fed by Realtime ------- */
   const [stRow, setSt] = useState<StationState | null>(null)
@@ -546,6 +549,14 @@ export default function StationLivePage() {
                 tone={pumps.length ? 'good' : 'normal'} />
               <Tile label="Booking" value={st?.booking_id ? `#${st.booking_id}` : '—'} icon={<Activity size={10} />}
                 sub={st?.operation_id ? `op ${st.operation_id}` : undefined} />
+              <Tile label="GPS"
+                value={st?.gps_lat == null ? 'No fix' : `${st.gps_sats ?? 0} satellites`}
+                icon={<MapPin size={10} />}
+                sub={st?.gps_lat != null && st?.gps_lng != null
+                  ? `${st.gps_lat.toFixed(5)}, ${st.gps_lng.toFixed(5)}${st.gps_hdop != null ? ` · HDOP ${Number(st.gps_hdop).toFixed(1)}` : ''}`
+                  : undefined}
+                tone={st?.gps_lat == null ? 'warn'
+                  : (st.gps_sats ?? 0) >= 6 && (st.gps_hdop ?? 99) < 2 ? 'good' : 'warn'} />
             </div>
             {st?.cover_note && <p className="text-xs text-neutral-500 mt-3">Covers: {st.cover_note}</p>}
 

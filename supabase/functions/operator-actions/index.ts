@@ -12,7 +12,7 @@
  * Operator or Admin only, and the account must be active.
  */
 import { serveNetlify, type NetlifyEvent } from '../_shared/netlify_shim.ts'
-import { json, requireOperator, serviceClient } from '../_shared/auth.ts'
+import { callerSeesStation, json, NOT_YOUR_STATION, requireOperator, serviceClient } from '../_shared/auth.ts'
 import { fieldsOutOfRange } from '../_shared/booking.ts'
 
 const corsHeaders: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -40,6 +40,25 @@ export const handler = async (event: NetlifyEvent) => {
 
   const supabase = serviceClient()
   const { action } = body
+
+  // An operator acts only on the base stations assigned to them.
+  if (['confirm_booking', 'complete_booking', 'abort_booking'].includes(String(action))) {
+    const { data: bk } = await supabase.from('bookings').select('station_id')
+      .eq('booking_id', Number(body.booking_id)).maybeSingle()
+    if (bk && !(await callerSeesStation(supabase, operator, bk.station_id))) {
+      return json(403, { error: NOT_YOUR_STATION, reason: 'not_your_station' })
+    }
+  }
+  if (action === 'verify_field') {
+    const { data: f } = await supabase.from('fields').select('station_id, nearest_station_id')
+      .eq('field_id', Number(body.field_id)).maybeSingle()
+    const target = body.station_id != null ? Number(body.station_id) : (f?.station_id ?? f?.nearest_station_id ?? null)
+    const current = f?.station_id ?? f?.nearest_station_id ?? null
+    if (!(await callerSeesStation(supabase, operator, target)) ||
+        (current != null && !(await callerSeesStation(supabase, operator, current)))) {
+      return json(403, { error: NOT_YOUR_STATION, reason: 'not_your_station' })
+    }
+  }
 
   // ── VERIFY FIELD ──────────────────────────────────────────────────────────
   if (action === 'verify_field') {

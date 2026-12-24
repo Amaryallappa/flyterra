@@ -86,6 +86,8 @@ export interface StationCoverage {
   remaining_acres: number
   field_count: number
   active_drones: number
+  /** friendly name for farmers; falls back to the serial number */
+  display_name: string
 }
 
 /** One row of `v_coverage_requests` — a field we had to turn away, and the

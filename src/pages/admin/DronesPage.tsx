@@ -7,6 +7,8 @@ import { Cpu, Plus, Trash2, Edit2, X, Monitor } from 'lucide-react'
 import toast from 'react-hot-toast'
 import DroneDetailPanel, { buildGcsUrl } from '@/components/DroneDetailPanel'
 import { EmptyState, ErrorState, IconButton, Table, TableSkeleton } from '@/components/ui'
+import { rulesApi } from '@/api/chemicals'
+import { RULE_FIELDS, formToRules, rulesToForm, validateRules, type RulesForm } from '@/utils/droneRules'
 
 interface Drone {
   drone_id: number; drone_serial_no: string; status: string
@@ -60,7 +62,7 @@ export default function DronesPage() {
     : null
 
   const save = useMutation({
-    mutationFn: (d: Record<string, unknown>) => {
+    mutationFn: async (d: Record<string, unknown>) => {
       // Coerce empty strings to null for optional fields Pydantic expects int|None or str|None
       const cleaned = { ...d }
       if (cleaned.station_id === '' || cleaned.station_id === undefined) cleaned.station_id = null
@@ -74,7 +76,16 @@ export default function DronesPage() {
       if (cleaned.station_refill_time_mins !== undefined) cleaned.station_refill_time_mins = Number(cleaned.station_refill_time_mins)
       if (cleaned.max_acres_per_tank !== undefined) cleaned.max_acres_per_tank = Number(cleaned.max_acres_per_tank)
 
-      return editing ? adminApi.updateDrone(editing.drone_id, cleaned) : adminApi.createDrone(cleaned)
+      // The flight rules live in drone_rules, not in the drones row.
+      const rulesForm = cleaned.rules as RulesForm | undefined
+      delete cleaned.rules
+      const problem = rulesForm ? validateRules(rulesForm) : null
+      if (problem) throw new Error(problem)
+
+      const droneId = editing
+        ? (await adminApi.updateDrone(editing.drone_id, cleaned), editing.drone_id)
+        : Number((await adminApi.createDrone(cleaned)).drone_id)
+      if (rulesForm) await rulesApi.saveForDrone(droneId, formToRules(rulesForm))
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-drones'] })
@@ -88,10 +99,17 @@ export default function DronesPage() {
     onError: (err) => toast.error(apiErrorMsg(err, 'Could not delete the drone')),
   })
 
-  const openAdd = () => { setEditing(null); reset(NEW_DRONE); setShowForm(true) }
-  const openEdit = (d: Drone) => {
+  const openAdd = async () => {
+    setEditing(null)
+    const g = await rulesApi.get().catch(() => null)
+    reset({ ...NEW_DRONE, rules: g ? rulesToForm(g) : undefined })
+    setShowForm(true)
+  }
+  const openEdit = async (d: Drone) => {
     setEditing(d)
+    const r = await rulesApi.forDrone(d.drone_id).catch(() => null)
     reset({
+      rules: r ? rulesToForm(r) : undefined,
       drone_serial_no: d.drone_serial_no,
       active_date: d.active_date,
       station_id: d.station_id ?? '',
@@ -114,7 +132,7 @@ export default function DronesPage() {
     <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
       <IconButton icon={Monitor} label={`Open the control station for ${d.drone_serial_no}`}
         onClick={() => window.open(buildGcsUrl(d), '_blank')} />
-      <IconButton icon={Edit2} label={`Edit ${d.drone_serial_no}`} onClick={() => openEdit(d)} />
+      <IconButton icon={Edit2} label={`Edit ${d.drone_serial_no}`} onClick={() => void openEdit(d)} />
       <IconButton icon={Trash2} danger label={`Delete ${d.drone_serial_no}`} disabled={del.isPending}
         onClick={() => { if (confirm(`Delete drone ${d.drone_serial_no}?`)) del.mutate(d.drone_id) }} />
     </div>
@@ -124,7 +142,7 @@ export default function DronesPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-900">Drones{drones && ` (${drones.length})`}</h1>
-        <button onClick={openAdd} className="btn-primary"><Plus size={16} /> Add Drone</button>
+        <button onClick={() => void openAdd()} className="btn-primary"><Plus size={16} /> Add Drone</button>
       </div>
 
       {/* Add/Edit form modal */}
@@ -201,6 +219,38 @@ export default function DronesPage() {
                   Only for the manual control page. The camera and live readings need no address.
                 </p>
               </div>
+              <div className="border-t border-gray-100 pt-4 space-y-4">
+                <div>
+                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">Flight rules for this drone</p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Every drone has its own rules. A new drone starts with the standard values.
+                  </p>
+                </div>
+                {RULE_FIELDS.map((group) => (
+                  <div key={group.title}>
+                    <p className="text-sm font-semibold text-gray-800 mb-2">{group.title}</p>
+                    <div className="grid grid-cols-2 gap-3">
+                      {group.fields.map(([key, label, unit, hint]) => (
+                        <div key={key}>
+                          <label className="block text-xs font-medium text-gray-700 mb-1">
+                            {label} <span className="text-gray-400 font-normal">({unit})</span>
+                          </label>
+                          <input {...register(`rules.${key}`)} type="number" step="any" className="input" />
+                          {hint && <p className="text-[11px] text-gray-400 mt-1">{hint}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                <label className="flex items-center gap-2 text-sm text-gray-700">
+                  <input type="checkbox" {...register('rules.daylight_only')} /> Fly in daylight only
+                </label>
+                <label className="flex items-center gap-2 text-sm text-gray-700">
+                  <input type="checkbox" {...register('rules.require_operator_launch_approval')} />
+                  An operator must press Launch before the drone flies
+                </label>
+              </div>
+
               {editing && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>

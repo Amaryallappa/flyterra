@@ -16,6 +16,7 @@ import {
   type CoverageCheck, type StationCoverage,
 } from '@/api/coverage'
 import toast from 'react-hot-toast'
+import { parseLatLng, searchPlaces, type PlaceHit } from '@/utils/geocode'
 import { apiErrorMsg } from '@/api/client'
 import {
   ArrowLeft, Info, CheckCircle2, AlertTriangle, Loader2, Radio, Crosshair, MapPin,
@@ -222,6 +223,7 @@ function UserLocationPin({ position }: { position: UserPosition | null }) {
       fillColor: '#3b82f6',
       fillOpacity: 0.12,
       interactive: false,
+      pmIgnore: true,
     }).addTo(map)
 
     const pin = L.marker([position.lat, position.lng], {
@@ -239,6 +241,7 @@ function UserLocationPin({ position }: { position: UserPosition | null }) {
       interactive: false,
       keyboard: false,
       zIndexOffset: 1000,
+      pmIgnore: true,
     }).addTo(map)
 
     layers.current = [accuracy, pin]
@@ -259,6 +262,16 @@ function StationCircles({
 }: { stations: StationCoverage[]; highlightStationId: number | null }) {
   const map = useMap()
   const layersRef = useRef<L.Layer[]>([])
+  const [zoom, setZoom] = useState(() => map.getZoom())
+
+  useEffect(() => {
+    const onZoom = () => setZoom(map.getZoom())
+    map.on('zoomend', onZoom)
+    return () => { map.off('zoomend', onZoom) }
+  }, [map])
+
+  // Far out, names overlap: show a dot only, with the name on hover.
+  const showLabels = zoom >= 12
 
   useEffect(() => {
     layersRef.current.forEach((l) => map.removeLayer(l))
@@ -268,7 +281,10 @@ function StationCircles({
       if (s.last_known_lat == null || s.last_known_lng == null || !s.radius_m) return
       const active = s.station_id === highlightStationId
       const colour = active ? '#16a34a' : '#64748b'
+      const name = s.display_name || s.station_serial_no
 
+      // pmIgnore: the farmer's edit tool must never be able to change a
+      // station's service area.
       const circle = L.circle([s.last_known_lat, s.last_known_lng], {
         radius: Number(s.radius_m),
         color: colour,
@@ -277,17 +293,26 @@ function StationCircles({
         fillColor: colour,
         fillOpacity: active ? 0.12 : 0.04,
         interactive: false,
+        pmIgnore: true,
       }).addTo(map)
 
+      const dot = `<div style="width:10px;height:10px;border-radius:50%;background:${colour};
+                   border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.5)"></div>`
+      const label = showLabels
+        ? `<div style="position:absolute;left:9px;top:-8px;white-space:nowrap;font:600 11px/1 system-ui;
+             background:${active ? '#16a34a' : '#334155'};color:#fff;padding:3px 6px;border-radius:5px;
+             box-shadow:0 1px 3px rgba(0,0,0,.4)">${escapeHtml(name)}</div>`
+        : ''
       const marker = L.marker([s.last_known_lat, s.last_known_lng], {
         icon: L.divIcon({
           className: '',
-          html: `<div style="transform:translate(-50%,-50%);white-space:nowrap;font:600 10px/1 system-ui;
-                 background:${active ? '#16a34a' : '#475569'};color:#fff;padding:3px 6px;border-radius:5px;
-                 box-shadow:0 1px 3px rgba(0,0,0,.4)">${s.station_serial_no}</div>`,
+          iconSize: [10, 10],
+          iconAnchor: [5, 5],
+          html: `<div style="position:relative" data-testid="station-marker">${dot}${label}</div>`,
         }),
-        interactive: false,
+        title: `${name} base station`,
         keyboard: false,
+        pmIgnore: true,
       }).addTo(map)
 
       layersRef.current.push(circle, marker)
@@ -297,9 +322,13 @@ function StationCircles({
       layersRef.current.forEach((l) => map.removeLayer(l))
       layersRef.current = []
     }
-  }, [map, stations, highlightStationId])
+  }, [map, stations, highlightStationId, showLabels])
 
   return null
+}
+
+function escapeHtml(t: string): string {
+  return t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
 }
 
 /** Geoman polygon drawing. Only one field polygon survives at a time, and a
@@ -408,11 +437,15 @@ export default function AddFieldPage() {
 
   // Where we operate. Read once — it also gives us the coordinates we need to
   // draw the covering station's circle, which the coverage RPC does not return.
-  const { data: stations = [] } = useQuery({
+  const { data: allStations = [] } = useQuery({
     queryKey: ['station-coverage'],
     queryFn: listStationCoverage,
     staleTime: 5 * 60_000,
   })
+  // Farmers see only working stations that have a real location.
+  const stations = useMemo(
+    () => allStations.filter((s) => s.status === 'Active' && s.last_known_lat != null && s.last_known_lng != null),
+    [allStations])
 
   const areaAcres = useMemo(() => calculateArea(boundary), [boundary])
   const centroid  = useMemo(() => centroidOf(boundary), [boundary])
@@ -517,18 +550,25 @@ export default function AddFieldPage() {
     })
   }
 
-  const jumpToLatLng = useCallback(() => {
-    const m = latLngInput.trim().match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/)
-    if (!m) {
-      toast.error('Enter coordinates as "latitude, longitude" — e.g. 20.5920, 78.9590')
-      return
+  const [hits, setHits] = useState<PlaceHit[]>([])
+  const [searching, setSearching] = useState(false)
+
+  const jumpToLatLng = useCallback(async () => {
+    const text = latLngInput.trim()
+    if (!text) return
+    const ll = parseLatLng(text)
+    if (ll) { setHits([]); goTo({ ...ll, zoom: 17 }); return }
+    setSearching(true)
+    try {
+      const found = await searchPlaces(text)
+      if (!found.length) { toast.error(`No place called "${text}" was found. Try a nearby village or town.`); setHits([]); return }
+      if (found.length === 1) { setHits([]); goTo({ lat: found[0].lat, lng: found[0].lng, zoom: 16 }); return }
+      setHits(found)
+    } catch (e) {
+      toast.error(apiErrorMsg(e, 'Place search is not available right now.'))
+    } finally {
+      setSearching(false)
     }
-    const lat = Number(m[1]); const lng = Number(m[2])
-    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-      toast.error('Those coordinates are off the map')
-      return
-    }
-    goTo({ lat, lng, zoom: 17 })
   }, [latLngInput, goTo])
 
   const geoBlocked = geoStatus === 'denied' || geoStatus === 'unavailable' || geoStatus === 'error'
@@ -599,16 +639,36 @@ export default function AddFieldPage() {
               </div>
             )}
 
-            <div className="flex gap-2">
-              <input
-                value={latLngInput}
-                onChange={(e) => setLatLngInput(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); jumpToLatLng() } }}
-                placeholder="Go to coordinates — e.g. 20.5920, 78.9590"
-                className="input flex-1 text-sm min-w-0" />
-              <button type="button" onClick={jumpToLatLng} className="btn-secondary text-sm px-3 whitespace-nowrap">
-                <Crosshair size={14} className="inline -mt-0.5 mr-1" />Go
-              </button>
+            <div className="relative">
+              <div className="flex gap-2">
+                <input
+                  value={latLngInput}
+                  onChange={(e) => { setLatLngInput(e.target.value); setHits([]) }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void jumpToLatLng() } }}
+                  placeholder="Search village or place, or enter coordinates"
+                  aria-label="Search village or place, or enter coordinates"
+                  className="input flex-1 text-sm min-w-0" />
+                <button type="button" onClick={() => void jumpToLatLng()} disabled={searching}
+                  className="btn-secondary text-sm px-3 whitespace-nowrap">
+                  {searching
+                    ? <Loader2 size={14} className="inline -mt-0.5 mr-1 animate-spin" />
+                    : <Crosshair size={14} className="inline -mt-0.5 mr-1" />}Go
+                </button>
+              </div>
+              {hits.length > 0 && (
+                <ul role="listbox" aria-label="Places found"
+                  className="absolute z-[1000] mt-1 w-full rounded-lg border border-gray-200 bg-white shadow-lg overflow-hidden">
+                  {hits.map((h) => (
+                    <li key={`${h.label}-${h.lat}`}>
+                      <button type="button" role="option" aria-selected={false}
+                        onClick={() => { setHits([]); setLatLngInput(h.label); goTo({ lat: h.lat, lng: h.lng, zoom: 16 }) }}
+                        className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center gap-2">
+                        <MapPin size={13} className="text-gray-400 shrink-0" />{h.label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
             {stations.length > 0 && (
@@ -620,7 +680,7 @@ export default function AddFieldPage() {
                     <button key={s.station_id} type="button"
                       onClick={() => goTo({ lat: Number(s.last_known_lat), lng: Number(s.last_known_lng), zoom: 14 })}
                       className="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 hover:bg-brand-100 text-gray-600 hover:text-brand-700 transition-colors">
-                      <Radio size={9} className="inline -mt-0.5 mr-1" />{s.station_serial_no}
+                      <Radio size={9} className="inline -mt-0.5 mr-1" />{s.display_name || s.station_serial_no}
                     </button>
                   ))}
               </div>

@@ -187,6 +187,30 @@ export async function assertBookingVisibleTo(
   return null
 }
 
+// ── Stations an operator works at ─────────────────────────────────────────────
+
+/**
+ * True when the caller may act on this base station: an admin, a device
+ * login, or an operator assigned to it (table operator_stations).
+ * These functions run with the service key, which RLS does not limit, so the
+ * check has to be made here.
+ */
+export async function callerSeesStation(
+  supabase: SupabaseClient,
+  caller: Caller,
+  stationId: number | null | undefined,
+): Promise<boolean> {
+  if (caller.role === 'Admin') return true
+  const { data: acc } = await supabase.from('accounts').select('is_device').eq('account_id', caller.id).maybeSingle()
+  if (acc?.is_device) return true
+  if (stationId == null) return false
+  const { data } = await supabase.from('operator_stations').select('station_id')
+    .eq('operator_id', caller.id).eq('station_id', stationId).maybeSingle()
+  return !!data
+}
+
+export const NOT_YOUR_STATION = 'This is not one of your base stations. Ask an admin to assign it to you.'
+
 // ── Small response helpers ───────────────────────────────────────────────────
 
 export const json = (statusCode: number, payload: unknown, headers: Record<string, string> = {}) => ({

@@ -23,9 +23,11 @@ interface Operator {
   email: string | null
   address: string | null
   assigned_base_station_id: number | null
+  /** every base station this operator works at */
+  station_ids: number[]
 }
 
-interface Station { station_id: number; station_serial_no: string; status: string }
+interface Station { station_id: number; station_serial_no: string; status: string; display_name?: string | null }
 
 // ── Schemas ────────────────────────────────────────────────────────────────────
 
@@ -36,7 +38,7 @@ const createSchema = z.object({
   email:         z.string().email('Invalid email'),
   password:      z.string().min(8, 'Min 8 characters'),
   address:       z.string().optional(),
-  assigned_base_station_id: z.number().nullable().optional(),
+  station_ids:   z.array(z.number()).optional(),
 })
 type CreateForm = z.infer<typeof createSchema>
 
@@ -45,7 +47,7 @@ const editSchema = z.object({
   mobile_number: z.string().length(10, 'Enter 10-digit mobile number'),
   email:         z.string().email('Invalid email').optional().or(z.literal('')),
   address:       z.string().optional(),
-  assigned_base_station_id: z.number().nullable().optional(),
+  station_ids:   z.array(z.number()).optional(),
   password:      z.string().min(8, 'Min 8 characters').optional().or(z.literal('')),
 })
 type EditForm = z.infer<typeof editSchema>
@@ -68,7 +70,8 @@ export default function OperatorsPage() {
         .from('operators')
         .select(`
           operator_id, full_name, mobile_number, email, address, assigned_base_station_id,
-          accounts ( username, is_active, created_at )
+          accounts ( username, is_active, created_at ),
+          operator_stations ( station_id )
         `)
       if (error) throw error
       return (data ?? []).map((op) => {
@@ -83,6 +86,7 @@ export default function OperatorsPage() {
           email:                    op.email,
           address:                  op.address,
           assigned_base_station_id: op.assigned_base_station_id,
+          station_ids: ((op.operator_stations ?? []) as Array<{ station_id: number }>).map((r) => r.station_id),
         }
       })
     },
@@ -111,7 +115,7 @@ export default function OperatorsPage() {
       email: d.email, password: d.password, username: d.username,
       full_name: d.full_name, mobile_number: d.mobile_number,
       address: d.address || null,
-      assigned_base_station_id: d.assigned_base_station_id ?? null,
+      station_ids: d.station_ids ?? [],
     }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-operators'] })
@@ -125,7 +129,7 @@ export default function OperatorsPage() {
     mutationFn: ({ id, data }: { id: string; data: EditForm }) => adminApi.updateOperator(id, {
       full_name: data.full_name, mobile_number: data.mobile_number,
       email: data.email || null, address: data.address || null,
-      assigned_base_station_id: data.assigned_base_station_id ?? null,
+      station_ids: data.station_ids ?? [],
       password: data.password || undefined,
     }),
     onSuccess: () => {
@@ -157,15 +161,17 @@ export default function OperatorsPage() {
     editForm.reset({
       full_name: op.full_name, mobile_number: op.mobile_number,
       email: op.email ?? '', address: op.address ?? '',
-      assigned_base_station_id: op.assigned_base_station_id,
+      station_ids: op.station_ids,
     })
     setEditTarget(op)
   }
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
-  const stationBadge = (id: number | null) => id
-    ? <span className="badge-blue">{stations.find((s) => s.station_id === id)?.station_serial_no ?? `Station #${id}`}</span>
+  const stationBadges = (ids: number[]) => ids.length
+    ? <span className="flex flex-wrap gap-1">{ids.map((id) => (
+        <span key={id} className="badge-blue">{stations.find((s) => s.station_id === id)?.station_serial_no ?? `Station #${id}`}</span>
+      ))}</span>
     : <span className="badge-gray">Unassigned</span>
   const activeBadge = (active: boolean) =>
     <span className={active ? 'badge-green' : 'badge-gray'}>{active ? 'Active' : 'Inactive'}</span>
@@ -251,17 +257,10 @@ export default function OperatorsPage() {
                 </div>
               </div>
               <div className="border-t border-gray-100 pt-4">
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Station Assignment</p>
-                <select
-                  {...createForm.register('assigned_base_station_id', { setValueAs: (v) => v === '' ? null : Number(v) })}
-                  className="input">
-                  <option value="">— Not assigned yet —</option>
-                  {stations.filter((s) => s.status !== 'Offline').map((s) => (
-                    <option key={s.station_id} value={s.station_id}>
-                      Station #{s.station_id} — {s.station_serial_no} ({s.status})
-                    </option>
-                  ))}
-                </select>
+                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1">Base stations</p>
+                <p className="text-xs text-gray-500 mb-2">The operator sees and runs only the stations ticked here.</p>
+                <StationPicker stations={stations} value={createForm.watch('station_ids') ?? []}
+                  onChange={(v) => createForm.setValue('station_ids', v)} />
               </div>
               <div className="flex gap-3 pt-2">
                 <button type="button" onClick={() => setShowForm(false)} className="btn-secondary flex-1">Cancel</button>
@@ -325,17 +324,10 @@ export default function OperatorsPage() {
               </div>
 
               <div className="border-t border-gray-100 pt-4">
-                <label className="block text-sm font-medium text-gray-700 mb-1">Assign to Station</label>
-                <select
-                  {...editForm.register('assigned_base_station_id', { setValueAs: (v) => v === '' ? null : Number(v) })}
-                  className="input">
-                  <option value="">— Unassigned —</option>
-                  {stations.map((s) => (
-                    <option key={s.station_id} value={s.station_id}>
-                      Station #{s.station_id} — {s.station_serial_no} ({s.status})
-                    </option>
-                  ))}
-                </select>
+                <p className="block text-sm font-medium text-gray-700 mb-1">Base stations</p>
+                <p className="text-xs text-gray-500 mb-2">The operator sees and runs only the stations ticked here.</p>
+                <StationPicker stations={stations} value={editForm.watch('station_ids') ?? []}
+                  onChange={(v) => editForm.setValue('station_ids', v)} />
               </div>
               <div className="flex gap-3 pt-2">
                 <button type="button" onClick={() => setEditTarget(null)} className="btn-secondary flex-1">Cancel</button>
@@ -388,7 +380,7 @@ export default function OperatorsPage() {
                 {activeBadge(op.is_active)}
               </div>
               <div className="flex items-center justify-between gap-3">
-                {stationBadge(op.assigned_base_station_id)}
+                {stationBadges(op.station_ids)}
                 {actions(op)}
               </div>
             </>
@@ -416,7 +408,7 @@ export default function OperatorsPage() {
                     </Table.Cell>
                     <Table.Cell>{op.mobile_number}</Table.Cell>
                     <Table.Cell>{op.email ?? '—'}</Table.Cell>
-                    <Table.Cell>{stationBadge(op.assigned_base_station_id)}</Table.Cell>
+                    <Table.Cell>{stationBadges(op.station_ids)}</Table.Cell>
                     <Table.Cell className="whitespace-nowrap">{formatDateIST(op.created_at)}</Table.Cell>
                     <Table.Cell>{activeBadge(op.is_active)}</Table.Cell>
                     <Table.Cell>{actions(op)}</Table.Cell>
@@ -427,6 +419,30 @@ export default function OperatorsPage() {
           </Table>
         </>
       )}
+    </div>
+  )
+}
+
+/** Tick any number of base stations. */
+function StationPicker({ stations, value, onChange }: {
+  stations: Station[]; value: number[]; onChange: (v: number[]) => void
+}) {
+  const toggle = (id: number) =>
+    onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id])
+  const shown = stations.filter((s) => s.status !== 'Inactive' || value.includes(s.station_id))
+  if (!shown.length) return <p className="text-sm text-gray-500">No base stations yet.</p>
+  return (
+    <div className="grid sm:grid-cols-2 gap-2" role="group" aria-label="Base stations">
+      {shown.map((s) => (
+        <label key={s.station_id}
+          className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm cursor-pointer ${
+            value.includes(s.station_id) ? 'border-brand-400 bg-brand-50' : 'border-gray-200 hover:bg-gray-50'}`}>
+          <input type="checkbox" checked={value.includes(s.station_id)} onChange={() => toggle(s.station_id)} />
+          <span className="font-medium text-gray-800">{s.station_serial_no}</span>
+          {s.display_name && <span className="text-gray-500">· {s.display_name}</span>}
+          {s.status !== 'Active' && <span className="text-xs text-gray-400">({s.status})</span>}
+        </label>
+      ))}
     </div>
   )
 }

@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { apiErrorMsg } from '@/api/client'
 import { EmptyState, ErrorState, Table, TableSkeleton } from '@/components/ui'
-import { formatAcres, formatDateTimeIST, formatINR, formatTimeRangeIST } from '@/utils/format'
+import { formatAcres, formatDateIST, formatDateTimeIST, formatINR, formatTimeRangeIST } from '@/utils/format'
 
 interface Booking {
   booking_id: number
@@ -21,6 +21,8 @@ interface Booking {
   base_stations: { station_id: number; station_serial_no: string } | null
   booking_fields: Array<{
     spray_order: number
+    crop_variety?: string | null
+    planting_date?: string | null
     fields: { field_id: number; field_name: string; area_acres: number }
   }>
   job_configurations?: any[]
@@ -145,7 +147,14 @@ function BookingDetailsDrawer({ booking, onClose }: { booking: Booking; onClose:
                   <span className="w-5 h-5 rounded bg-brand-50 text-brand-600 flex items-center justify-center text-[10px] font-bold">
                     {f.spray_order}
                   </span>
-                  <p className="text-sm font-medium text-gray-700">{f.fields?.field_name}</p>
+                  <div>
+                    <p className="text-sm font-medium text-gray-700">{f.fields?.field_name}</p>
+                    {(f.crop_variety || f.planting_date) && (
+                      <p className="text-xs text-gray-500">
+                        {f.crop_variety ?? '—'}{f.planting_date && <> · planted {formatDateIST(f.planting_date)}</>}
+                      </p>
+                    )}
+                  </div>
                 </div>
                 <p className="text-sm text-gray-500">{formatAcres(f.fields?.area_acres)}</p>
               </div>

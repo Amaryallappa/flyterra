@@ -5,7 +5,7 @@ import { apiErrorMsg } from '@/api/client'
 import { buildGcsUrl } from '@/components/DroneDetailPanel'
 import LaunchCheckPanel from '@/components/LaunchCheckPanel'
 import { CardListSkeleton, ErrorState } from '@/components/ui'
-import { formatAcres, formatINR, formatTimeIST, formatTimeRangeIST } from '@/utils/format'
+import { formatAcres, formatDateIST, formatINR, formatTimeIST, formatTimeRangeIST } from '@/utils/format'
 import {
   CalendarDays, Loader2, Rocket, ChevronDown, ChevronRight,
   CheckCircle2, XCircle, Clock, Plane, Droplets, RefreshCw,
@@ -31,6 +31,7 @@ interface BookingListItem {
   station_id: number | null
   station_serial_no: string | null
   station_status: string | null
+  crops?: Array<{ field_name: string; crop_variety: string | null; planting_date: string | null }>
 }
 
 interface OperationItem {
@@ -394,6 +395,16 @@ function BookingCard({ booking }: { booking: BookingListItem }) {
             <span>{formatAcres(booking.total_acres)}</span>
             <span className="font-semibold text-gray-600">{formatINR(booking.total_cost)}</span>
           </div>
+          {booking.crops?.some((c) => c.crop_variety || c.planting_date) && (
+            <ul className="mt-1 text-xs text-gray-500 space-y-0.5">
+              {booking.crops.map((c, i) => (
+                <li key={i}>
+                  {c.field_name}: <span className="text-gray-700">{c.crop_variety ?? '—'}</span>
+                  {c.planting_date && <> · planted {formatDateIST(c.planting_date)}</>}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         {/* Right: action buttons */}
