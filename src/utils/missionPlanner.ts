@@ -142,6 +142,16 @@ export interface CoveragePlan {
   boundary: LatLon[]
   /** Boundary after the headland inset — what the passes were cut from. */
   worked_boundary: LatLon[]
+  /** Every sprayed leg in flying order: the edge loop pieces first (when
+   *  `edge_pass`), then the rows. This is what the spray mission flies. */
+  legs: LatLon[][]
+  /** hops[i]: the move from legs[i] to legs[i+1] crosses a no-spray zone, so
+   *  it is flown at the clearance height, not at spray height. */
+  hops: boolean[]
+  /** How many of `legs` are the edge loop. */
+  edge_leg_count: number
+  /** Metres sprayed on the edge loop. */
+  edge_length_m: number
   working_length_m: number
   total_length_m: number
   turn_length_m: number
@@ -300,10 +310,176 @@ function rowPositions(ymin: number, ymax: number, swath: number, spacing: number
   return Array.from({ length: n }, (_, i) => ymin + 0.5 * swath + i * step)
 }
 
+/* ------------------------------------------------- no-spray zones */
+
+/** A no-spray zone in the local metric frame, with its safety buffer. */
+interface ZoneXY { ring: XY[]; buffer: number }
+
+/** A spray leg shorter than this is not worth switching the pump on for. */
+const MIN_LEG_M = 1.0
+
+/** The x-interval where the line y = yy passes within r of segment a-b
+ *  (a capsule: convex, so one interval), or null. */
+function capsuleSpan(a: XY, b: XY, r: number, yy: number): [number, number] | null {
+  let lo = Infinity, hi = -Infinity
+  for (const p of [a, b]) {
+    const dy = yy - p[1]
+    if (Math.abs(dy) <= r) {
+      const h = Math.sqrt(r * r - dy * dy)
+      lo = Math.min(lo, p[0] - h); hi = Math.max(hi, p[0] + h)
+    }
+  }
+  const ex = b[0] - a[0], ey = b[1] - a[1]
+  const len = Math.hypot(ex, ey)
+  if (len > 1e-9) {
+    const nx = -ey / len * r, ny = ex / len * r
+    const rect: XY[] = [[a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny]]
+    for (const [x0, x1] of rowSpans(rect, yy)) { lo = Math.min(lo, x0); hi = Math.max(hi, x1) }
+  }
+  return hi > lo ? [lo, hi] : null
+}
+
+function mergeIntervals(iv: Array<[number, number]>): Array<[number, number]> {
+  const s = iv.slice().sort((p, q) => p[0] - q[0])
+  const out: Array<[number, number]> = []
+  for (const [a, b] of s) {
+    const last = out[out.length - 1]
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b)
+    else out.push([a, b])
+  }
+  return out
+}
+
+/** Where the line y = yy is inside any zone or within its buffer. */
+function zoneIntervals(zones: ZoneXY[], yy: number): Array<[number, number]> {
+  const iv: Array<[number, number]> = []
+  for (const z of zones) {
+    for (const sp of rowSpans(z.ring, yy)) iv.push(sp)
+    if (z.buffer > 0) {
+      for (let i = 0; i < z.ring.length; i++) {
+        const c = capsuleSpan(z.ring[i], z.ring[(i + 1) % z.ring.length], z.buffer, yy)
+        if (c) iv.push(c)
+      }
+    }
+  }
+  return mergeIntervals(iv)
+}
+
+function subtractIntervals(span: [number, number], cut: Array<[number, number]>): Array<[number, number]> {
+  let pieces: Array<[number, number]> = [span]
+  for (const [c0, c1] of cut) {
+    const next: Array<[number, number]> = []
+    for (const [a, b] of pieces) {
+      if (c1 <= a || c0 >= b) { next.push([a, b]); continue }
+      if (c0 > a) next.push([a, c0])
+      if (c1 < b) next.push([c1, b])
+    }
+    pieces = next
+  }
+  return pieces
+}
+
+function inZone(pt: XY, zones: ZoneXY[]): boolean {
+  return zones.some((z) => pointInPolygon(pt, z.ring) || (z.buffer > 0 && distToRing(pt, z.ring) <= z.buffer))
+}
+
+/** Does the straight move a -> b pass over a zone (or its buffer)? */
+function crossesZone(a: XY, b: XY, zones: ZoneXY[]): boolean {
+  if (!zones.length) return false
+  const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.5))
+  for (let i = 0; i <= n; i++) {
+    const t = i / n
+    if (inZone([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], zones)) return true
+  }
+  return false
+}
+
+/** The edge loop: the field boundary pushed in by `offset`, sprayed once
+ *  round, cut wherever it meets a no-spray zone. Starts at the corner nearest
+ *  `start` (the base station), so the loop begins where the drone arrives. */
+function edgeLoop(polyXY: XY[], offset: number, zones: ZoneXY[], start: XY | null): XY[][] {
+  const ring0 = insetPolygon(polyXY, offset)
+  if (!ring0 || ring0.length < 3) return []
+  let k = 0
+  if (start) {
+    let best = Infinity
+    ring0.forEach((p, i) => { const d = Math.hypot(p[0] - start[0], p[1] - start[1]); if (d < best) { best = d; k = i } })
+  }
+  const ring = [...ring0.slice(k), ...ring0.slice(0, k)]
+  // Walk the loop in 0.5 m steps, marking corners, and split it wherever it
+  // runs into a zone. Each piece keeps only its corners and its two ends.
+  const samples: Array<{ p: XY; corner: boolean }> = []
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length]
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.5))
+    for (let j = 0; j < n; j++) {
+      const t = j / n
+      samples.push({ p: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], corner: j === 0 })
+    }
+  }
+  samples.push({ p: ring[0], corner: true })          // close the loop
+  const legs: XY[][] = []
+  let run: Array<{ p: XY; corner: boolean }> = []
+  const flush = () => {
+    if (run.length >= 2) {
+      const kept = run.filter((e, i) => e.corner || i === 0 || i === run.length - 1).map((e) => e.p)
+      let len = 0
+      for (let i = 1; i < kept.length; i++) len += Math.hypot(kept[i][0] - kept[i - 1][0], kept[i][1] - kept[i - 1][1])
+      if (len >= MIN_LEG_M) legs.push(kept)
+    }
+    run = []
+  }
+  let cutAtStart = false, cut = false
+  samples.forEach((e, i) => {
+    if (inZone(e.p, zones)) { cut = true; if (i === 0) cutAtStart = true; flush() }
+    else run.push(e)
+  })
+  const endsAtClose = run.length > 0
+  flush()
+  // A loop cut somewhere in the middle: its last piece runs on into its first
+  // piece through the start corner, so join them into one.
+  if (cut && !cutAtStart && endsAtClose && legs.length >= 2) {
+    const first = legs.shift()!
+    const last = legs.pop()!
+    legs.push([...last, ...first.slice(1)])
+  }
+  return legs
+}
+
+/** Miter OUTWARD offset (the inverse of insetPolygon): a zone's buffer
+ *  outline, for drawing. */
+function outsetPolygon(poly: XY[], d: number): XY[] {
+  if (d <= 0 || poly.length < 3) return poly
+  const ccw = signedArea(poly) > 0
+  const p = ccw ? poly : poly.slice().reverse()
+  const lines = p.map((p1, i) => {
+    const p2 = p[(i + 1) % p.length]
+    const ex = p2[0] - p1[0], ey = p2[1] - p1[1]
+    const len = Math.hypot(ex, ey) || 1
+    const ux = ex / len, uy = ey / len
+    return { px: p1[0] + uy * d, py: p1[1] - ux * d, dx: ux, dy: uy }
+  })
+  return lines.map((a, i) => {
+    const b = lines[(i + 1) % lines.length]
+    const den = a.dx * b.dy - a.dy * b.dx
+    if (Math.abs(den) < 1e-9) return [b.px, b.py] as XY
+    const t = ((b.px - a.px) * b.dy - (b.py - a.py) * b.dx) / den
+    return [a.px + a.dx * t, a.py + a.dy * t] as XY
+  })
+}
+
+/** A zone's outline grown by its buffer, in lat/lon (for the map). */
+export function zoneBufferOutline(points: LatLon[], buffer_m: number): LatLon[] {
+  if (points.length < 3) return points
+  const o = polygonCentroid(points)
+  const xy = points.map((p) => toLocalXY(p[0], p[1], o[0], o[1]))
+  return outsetPolygon(xy, buffer_m).map(([x, y]) => fromLocalXY(x, y, o[0], o[1]))
+}
+
 function planAtAngle(
   poly: XY[], origin: LatLon, angleDeg: number,
   swath: number, spacing: number, overshoot: number,
-  fieldRing: XY[] = poly, headland = 0,
+  fieldRing: XY[] = poly, headland = 0, zones: ZoneXY[] = [],
 ): Array<{ points: LatLon[]; length_m: number; row: number }> {
   const alpha = rad(angleDeg - 90)
   const c = Math.cos(alpha), s = Math.sin(alpha)
@@ -312,6 +488,7 @@ function planAtAngle(
   const rotated = poly.map(([x, y]) => rot(x, y, c, s))
   // Rotation is rigid, so the headland distance test can be done in this frame.
   const rotRing = headland > 0 ? fieldRing.map(([x, y]) => rot(x, y, c, s)) : rotated
+  const rotZones: ZoneXY[] = zones.map((z) => ({ ring: z.ring.map(([x, y]) => rot(x, y, c, s)), buffer: z.buffer }))
   const ys = rotated.map((p) => p[1])
   const ymin = Math.min(...ys), ymax = Math.max(...ys)
 
@@ -320,14 +497,19 @@ function planAtAngle(
   rowPositions(ymin, ymax, swath, spacing).forEach((y, rowIdx) => {
     const spans = rowSpans(rotated, y)
     if (!spans.length) return
+    const blocked = rotZones.length ? zoneIntervals(rotZones, y) : []
     const segs: Seg[] = spans
       .map(([x0, x1]) => headland > 0 ? trimSpanToHeadland(y, x0, x1, rotRing, headland) : [x0, x1])
       .filter((sp): sp is [number, number] => sp !== null)
-      .map(([x0, x1]): Seg => ({
-        row: rowIdx,
-        a: [x0 - overshoot, y],
-        b: [x1 + overshoot, y],
-      }))
+      // a no-spray zone (plus its safety buffer) cuts the row into pieces;
+      // overshoot only past the field's own ends, never into a zone
+      .flatMap(([x0, x1]) => subtractIntervals([x0, x1], blocked)
+        .filter(([a, b]) => b - a >= MIN_LEG_M)
+        .map(([a, b]): Seg => ({
+          row: rowIdx,
+          a: [a === x0 ? a - overshoot : a, y],
+          b: [b === x1 ? b + overshoot : b, y],
+        })))
       .sort((p, q) => p.a[0] - q.a[0])
     if (!segs.length) return
     rows.push({ row: rowIdx, segs })
@@ -387,6 +569,22 @@ export interface CoverageOptions {
   headland_m?: number
   overshoot_m?: number
   angle_step_deg?: number
+  /** Areas not to spray (trees, houses, water, a neighbour's crop), each
+   *  with a safety buffer in metres. Rows are cut around them and the
+   *  drone climbs to the clearance height to cross them. */
+  no_spray?: NoSprayZone[]
+  /** Spray one loop round the field edge before the rows. */
+  edge_pass?: boolean
+  /** The base station: the route starts at the end nearest it. */
+  start_near?: LatLon | null
+}
+
+/** An area inside (or touching) the field that must not be sprayed. */
+export interface NoSprayZone {
+  name: string
+  points: LatLon[]
+  /** Extra distance kept from the zone, in metres (drift, tree crowns). */
+  buffer_m: number
 }
 
 export function planCoverage(
@@ -396,6 +594,7 @@ export function planCoverage(
   const {
     swath_width_m, overlap_pct = 0, angle_deg = null,
     headland_m = 0, overshoot_m = 0, angle_step_deg = 5,
+    no_spray = [], edge_pass = false, start_near = null,
   } = opts
   const warnings: string[] = []
   if (!(swath_width_m > 0)) throw new Error(`swath_width_m must be > 0, got ${swath_width_m}`)
@@ -407,6 +606,7 @@ export function planCoverage(
   const empty = (angle: number): CoveragePlan => ({
     passes: [], waypoints: [], angle_deg: angle, swath_width_m, spacing_m: spacing,
     overlap_pct, headland_m, boundary: r, worked_boundary: [],
+    legs: [], hops: [], edge_leg_count: 0, edge_length_m: 0,
     working_length_m: 0, total_length_m: 0, turn_length_m: 0,
     field_area_m2: polygonAreaM2(r), field_area_acres: m2ToAcres(polygonAreaM2(r)), warnings,
   })
@@ -416,11 +616,24 @@ export function planCoverage(
   const origin = polygonCentroid(r)
   const polyXY: XY[] = r.map((p) => toLocalXY(p[0], p[1], origin[0], origin[1]))
   const fieldAreaM2 = polygonAreaM2(r)
+  const zones: ZoneXY[] = no_spray
+    .filter((z) => z.points.length >= 3)
+    .map((z) => ({
+      ring: z.points.map((p) => toLocalXY(p[0], p[1], origin[0], origin[1])),
+      buffer: Math.max(0, Number(z.buffer_m) || 0),
+    }))
+  const startXY: XY | null = start_near ? toLocalXY(start_near[0], start_near[1], origin[0], origin[1]) : null
+
+  // With an edge loop, the loop runs at max(margin, half a swath) from the
+  // boundary (so it never sprays over the edge), and the rows stop where the
+  // loop's own band ends, half a row spacing further in.
+  const edgeOffset = Math.max(headland_m, swath_width_m / 2)
+  const rowHeadland = edge_pass ? edgeOffset + spacing / 2 : headland_m
 
   // The miter inset only sets the row positions and is drawn as the "worked
   // area" outline; the exact headland is enforced per span by distance, so a
   // reflex corner or an over-large headland cannot sneak a pass into the margin.
-  const inset = headland_m > 0 ? insetPolygon(polyXY, headland_m) : polyXY
+  const inset = rowHeadland > 0 ? insetPolygon(polyXY, rowHeadland) : polyXY
   const work: XY[] = inset ?? polyXY
   const workedBoundary = inset ? inset.map(([x, y]) => fromLocalXY(x, y, origin[0], origin[1])) : []
 
@@ -429,7 +642,7 @@ export function planCoverage(
   if (angle_deg == null) {
     let bestAngle = 0, best: typeof raw = [], bestCost = Infinity
     for (let a = 0; a < 180 - 1e-9; a += angle_step_deg) {
-      const cand = planAtAngle(work, origin, a, swath_width_m, spacing, overshoot_m, polyXY, headland_m)
+      const cand = planAtAngle(work, origin, a, swath_width_m, spacing, overshoot_m, polyXY, rowHeadland, zones)
       const cost = routeCost(cand, origin)
       if (cand.length && (cost < bestCost - 1e-6 ||
           (Math.abs(cost - bestCost) <= 1e-6 && cand.length < best.length))) {
@@ -439,7 +652,7 @@ export function planCoverage(
     chosenAngle = bestAngle; raw = best
   } else {
     chosenAngle = ((angle_deg % 180) + 180) % 180
-    raw = planAtAngle(work, origin, chosenAngle, swath_width_m, spacing, overshoot_m, polyXY, headland_m)
+    raw = planAtAngle(work, origin, chosenAngle, swath_width_m, spacing, overshoot_m, polyXY, rowHeadland, zones)
   }
 
   if (!raw.length) {
@@ -449,14 +662,51 @@ export function planCoverage(
     return empty(chosenAngle)
   }
 
+  // Start from the end nearest the base station: a shorter flight in, and
+  // the drone arrives where the work begins.
+  if (startXY && raw.length > 1) {
+    const first = raw[0].points[0]
+    const lastPass = raw[raw.length - 1]
+    const last = lastPass.points[lastPass.points.length - 1]
+    const d = (p: LatLon) => {
+      const [x, y] = toLocalXY(p[0], p[1], origin[0], origin[1])
+      return Math.hypot(x - startXY[0], y - startXY[1])
+    }
+    if (d(last) < d(first) - 1e-6) {
+      raw = raw.slice().reverse().map((p) => ({ ...p, points: p.points.slice().reverse() }))
+    }
+  }
+
   const passes: CoveragePass[] = raw.map((p, i) => ({ index: i, points: p.points, length_m: p.length_m, row: p.row }))
-  const waypoints: LatLon[] = passes.flatMap((p) => p.points)
-  const workingLength = passes.reduce((s, p) => s + p.length_m, 0)
-  const totalLength = routeCost(raw, origin)
+
+  // The edge loop goes first, starting at the corner nearest the base; the
+  // rows then start from the end nearest where the loop finished.
+  const toLL = (p: XY): LatLon => fromLocalXY(p[0], p[1], origin[0], origin[1])
+  const edgeXY = edge_pass ? edgeLoop(polyXY, edgeOffset, zones, startXY) : []
+  if (edge_pass && !edgeXY.length) warnings.push('The edge loop does not fit inside this field at this margin, so it was left out.')
+  const edgeLegs: LatLon[][] = edgeXY.map((leg) => leg.map(toLL))
+  let edgeLen = 0
+  for (const leg of edgeXY) for (let i = 1; i < leg.length; i++) edgeLen += Math.hypot(leg[i][0] - leg[i - 1][0], leg[i][1] - leg[i - 1][1])
+  const legs: LatLon[][] = [...edgeLegs, ...passes.map((p) => p.points)]
+
+  // Moves between legs that pass over a no-spray zone are flown high.
+  const hops: boolean[] = []
+  for (let i = 0; i + 1 < legs.length; i++) {
+    const a = legs[i][legs[i].length - 1], b = legs[i + 1][0]
+    hops.push(crossesZone(toLocalXY(a[0], a[1], origin[0], origin[1]), toLocalXY(b[0], b[1], origin[0], origin[1]), zones))
+  }
+
+  const waypoints: LatLon[] = legs.flat()
+  const workingLength = passes.reduce((s, p) => s + p.length_m, 0) + edgeLen
+  let totalLength = 0
+  for (let i = 1; i < waypoints.length; i++) totalLength += haversineM(waypoints[i - 1][0], waypoints[i - 1][1], waypoints[i][0], waypoints[i][1])
+  const zoneArea = no_spray.reduce((s, z) => s + (z.points.length >= 3 ? polygonAreaM2(z.points) : 0), 0)
+  if (zones.length) warnings.push(`${zones.length} no-spray zone${zones.length === 1 ? '' : 's'} cut out (${m2ToAcres(zoneArea).toFixed(2)} acres plus buffers).`)
 
   return {
     passes, waypoints, angle_deg: chosenAngle, swath_width_m, spacing_m: spacing,
     overlap_pct, headland_m, boundary: r, worked_boundary: workedBoundary,
+    legs, hops, edge_leg_count: edgeLegs.length, edge_length_m: edgeLen,
     working_length_m: workingLength,
     total_length_m: totalLength,
     turn_length_m: totalLength - workingLength,
@@ -664,6 +914,10 @@ export interface SprayMissionOptions {
   servo_off_pwm?: number
   final?: 'rtl' | 'land' | null
   land_alt_m?: number
+  /** hops[i]: the move from leg i to leg i+1 crosses a no-spray zone. */
+  hops?: boolean[] | null
+  /** Height for those moves: up at the end of the leg, across, down. */
+  hop_alt_m?: number | null
 }
 
 /** Coverage spray mission: DO_CHANGE_SPEED first, then every working leg
@@ -680,9 +934,12 @@ export function buildSprayMission(
     approach_path = null, takeoff_alt_m = null, transit_speed_mps = null,
     home_alt_m = 0, frame = FRAME_GLOBAL_RELATIVE_ALT, accept_radius_m = 1,
     sprayer_servo = null, servo_on_pwm = 1900, servo_off_pwm = 1100,
-    final = null, land_alt_m = 0,
+    final = null, land_alt_m = 0, hops = null, hop_alt_m = null,
   } = o
   if (!(spray_alt_m > 0)) throw new Error(`spray_alt_m must be > 0, got ${spray_alt_m}`)
+  if (hops?.some(Boolean) && !(hop_alt_m != null && hop_alt_m > spray_alt_m)) {
+    throw new Error('The height for crossing no-spray zones must be above the spray height.')
+  }
   if (!(spray_speed_mps > 0)) throw new Error(`spray_speed_mps must be > 0, got ${spray_speed_mps}`)
 
   const legs: LatLon[][] = (passes as Array<CoveragePass | LatLon[]>).map((p) =>
@@ -701,18 +958,33 @@ export function buildSprayMission(
     for (const p of approach_path) {
       m.add(navItem(p[0], p[1], p[2] ?? spray_alt_m, frame, Math.max(accept_radius_m, 2)))
     }
-    if (transit_speed_mps != null) m.add(speedItem(spray_speed_mps, frame))
   }
+  // Spraying always runs at the spray speed. (Before 30 Dec 2026 the switch
+  // was only made after an approach path, which the page never passes, so
+  // every field planned here was sprayed at the transit speed.)
+  if (transit_speed_mps != null && transit_speed_mps !== spray_speed_mps) m.add(speedItem(spray_speed_mps, frame))
 
-  for (const leg of legs) {
+  legs.forEach((leg, li) => {
     const first = leg[0]
     m.add(navItem(first[0], first[1], spray_alt_m, frame, accept_radius_m))   // arrive, sprayer still off
     if (sprayer_servo != null) m.add(servoItem(sprayer_servo, servo_on_pwm, frame))
     m.add(sprayerItem(true, frame))
     for (const q of leg.slice(1)) m.add(navItem(q[0], q[1], spray_alt_m, frame, accept_radius_m))
+    if (hops?.[li] && li + 1 < legs.length) {
+      // before climbing over a no-spray zone, stop dead at the row end (1 s
+      // hold) so the drone does not coast on towards the trees at crop height
+      m.items[m.items.length - 1].p1 = 1
+    }
     m.add(sprayerItem(false, frame))                                          // off before the turn
     if (sprayer_servo != null) m.add(servoItem(sprayer_servo, servo_off_pwm, frame))
-  }
+    if (hops?.[li] && li + 1 < legs.length && hop_alt_m != null) {
+      // over a no-spray zone: straight up, across high, then down onto the
+      // next leg (the next leg's first item brings it back to spray height)
+      const end = leg[leg.length - 1], next = legs[li + 1][0]
+      m.add(navItem(end[0], end[1], hop_alt_m, frame, Math.max(accept_radius_m, 1.5)))
+      m.add(navItem(next[0], next[1], hop_alt_m, frame, Math.max(accept_radius_m, 1.5)))
+    }
+  })
 
   const tail = finalItem(final, home, frame, land_alt_m)
   if (tail) m.add(tail)
@@ -855,4 +1127,236 @@ export function estimateMission(args: {
     sorties,
     area_acres,
   }
+}
+
+/* =======================================================================
+ * base <-> field route: the operator's pins, each with its own height and
+ * speed. The way home is the same pins in reverse.
+ * ===================================================================== */
+
+/** One pin of the base -> field route. Pin 0 is the base station, the last
+ *  pin is the field entry (where spraying starts). */
+export interface RoutePin {
+  lat: number
+  lng: number
+  /** Height above the base (take-off point), in metres. */
+  alt_m: number
+  /** Speed on the leg INTO this pin, m/s; null = the default transit speed. */
+  speed_mps: number | null
+}
+
+/** Legal ceiling for drones in India's green zone: 400 ft. */
+export const MAX_ALT_M = 120
+export const MIN_TRANSIT_SPEED = 1
+export const MAX_TRANSIT_SPEED = 15
+
+/** The default route: straight from the base to the field entry. */
+export function autoRoute(base: LatLon, entry: LatLon, alt_m: number): RoutePin[] {
+  return [
+    { lat: base[0], lng: base[1], alt_m, speed_mps: null },
+    { lat: entry[0], lng: entry[1], alt_m, speed_mps: null },
+  ]
+}
+
+/** Put the base and field-entry pins back where they belong (the station or
+ *  the plan may have moved), keeping the operator's middle pins. */
+export function anchorRoute(pins: RoutePin[], base: LatLon, entry: LatLon, alt_m: number): RoutePin[] {
+  if (pins.length < 2) return autoRoute(base, entry, alt_m)
+  const out = pins.map((p) => ({ ...p }))
+  out[0] = { ...out[0], lat: base[0], lng: base[1] }
+  out[out.length - 1] = { ...out[out.length - 1], lat: entry[0], lng: entry[1] }
+  return out
+}
+
+/** Where a new pin at `at` belongs: after the pin that starts the nearest leg. */
+export function insertPinAt(pins: RoutePin[], at: LatLon, defaultAlt: number): RoutePin[] {
+  if (pins.length < 2) return pins
+  const o: LatLon = [pins[0].lat, pins[0].lng]
+  const p = toLocalXY(at[0], at[1], o[0], o[1])
+  let best = 0, bestD = Infinity
+  for (let i = 0; i + 1 < pins.length; i++) {
+    const a = toLocalXY(pins[i].lat, pins[i].lng, o[0], o[1])
+    const b = toLocalXY(pins[i + 1].lat, pins[i + 1].lng, o[0], o[1])
+    const d = distPointSegment(p[0], p[1], a[0], a[1], b[0], b[1])
+    if (d < bestD) { bestD = d; best = i }
+  }
+  const alt = Math.max(pins[best].alt_m, pins[best + 1].alt_m) || defaultAlt
+  const out = pins.slice()
+  out.splice(best + 1, 0, { lat: at[0], lng: at[1], alt_m: alt, speed_mps: null })
+  return out
+}
+
+export function routeLengthM(pins: RoutePin[]): number {
+  return pathLengthM(pins.map((p): LatLon => [p.lat, p.lng]))
+}
+
+/** Minutes to fly the route one way, at each leg's own speed. */
+export function routeMinutes(pins: RoutePin[], defaultSpeed: number): number {
+  let s = 0
+  for (let i = 1; i < pins.length; i++) {
+    const d = haversineM(pins[i - 1].lat, pins[i - 1].lng, pins[i].lat, pins[i].lng)
+    const v = pins[i].speed_mps ?? defaultSpeed
+    s += v > 0 ? d / v : 0
+  }
+  return s / 60
+}
+
+/** What is wrong with a route, in words an operator can act on. */
+export function checkRoute(pins: RoutePin[], o: {
+  spray_alt_m: number; default_speed_mps: number; max_distance_from_base_m?: number | null
+}): string[] {
+  const problems: string[] = []
+  if (pins.length < 2) problems.push('The route needs the base and the field entry.')
+  const name = (i: number) => i === 0 ? 'Base' : i === pins.length - 1 ? 'Field entry' : `Pin ${i}`
+  pins.forEach((p, i) => {
+    if (!(p.alt_m >= o.spray_alt_m + 2)) problems.push(`${name(i)}: height ${p.alt_m} m is too low. Keep the route at least 2 m above the spray height (${o.spray_alt_m} m), and above trees and wires on the way.`)
+    if (p.alt_m > MAX_ALT_M) problems.push(`${name(i)}: height ${p.alt_m} m is above the ${MAX_ALT_M} m legal limit.`)
+    const v = p.speed_mps ?? o.default_speed_mps
+    if (!(v >= MIN_TRANSIT_SPEED && v <= MAX_TRANSIT_SPEED)) problems.push(`${name(i)}: speed ${v} m/s must be between ${MIN_TRANSIT_SPEED} and ${MAX_TRANSIT_SPEED} m/s.`)
+    if (o.max_distance_from_base_m && i > 0) {
+      const d = haversineM(pins[0].lat, pins[0].lng, p.lat, p.lng)
+      if (d > o.max_distance_from_base_m) problems.push(`${name(i)} is ${(d / 1000).toFixed(2)} km from the base, beyond the drone's ${(o.max_distance_from_base_m / 1000).toFixed(1)} km limit.`)
+    }
+  })
+  return problems
+}
+
+/** The two transit files from the operator's pins. Going out: take off to
+ *  the base pin's height, then every pin at its own height, with a speed
+ *  change wherever a leg's speed differs. Coming home: the same pins in
+ *  reverse, each leg at the speed it had on the way out, ending in RTL. */
+export function buildRouteMissions(home: LatLon, pins: RoutePin[], defaultSpeed: number): { out: MissionFile; back: MissionFile } {
+  if (pins.length < 2) throw new Error('The route needs the base and the field entry.')
+  const frame = FRAME_GLOBAL_RELATIVE_ALT
+  const legSpeed = (i: number) => pins[i].speed_mps ?? defaultSpeed   // leg (i-1) -> i
+
+  const out = new MissionFile()
+  out.add(homeItem(home, 0))
+  out.add(wp({ command: NAV_TAKEOFF, frame, alt: pins[0].alt_m }))
+  let cur = defaultSpeed
+  out.add(speedItem(cur, frame))
+  pins.forEach((p, i) => {
+    const v = i === 0 ? defaultSpeed : legSpeed(i)
+    if (v !== cur) { out.add(speedItem(v, frame)); cur = v }
+    out.add(navItem(p.lat, p.lng, p.alt_m, frame, 2))
+  })
+  out.renumber()
+
+  const back = new MissionFile()
+  back.add(homeItem(home, 0))
+  const last = pins.length - 1
+  cur = legSpeed(last)
+  back.add(speedItem(cur, frame))
+  for (let i = last; i >= 0; i--) {
+    // the leg into pin i on the way home is the leg (i) -> (i+1) on the way out
+    const v = i === last ? legSpeed(last) : legSpeed(i + 1)
+    if (v !== cur) { back.add(speedItem(v, frame)); cur = v }
+    back.add(navItem(pins[i].lat, pins[i].lng, pins[i].alt_m, frame, 2))
+  }
+  back.add(wp({ command: NAV_RETURN_TO_LAUNCH, frame }))
+  back.renumber()
+  return { out, back }
+}
+
+/* =======================================================================
+ * keep-in geofence and the saved plan (.plan, QGroundControl's format)
+ * ===================================================================== */
+
+/** One keep-in polygon round the field and the whole route, `margin_m` wide:
+ *  the convex hull of every point grown by the margin. */
+export function keepInFence(points: LatLon[], margin_m: number): LatLon[] {
+  if (!points.length) return []
+  const o = points[0]
+  const cloud: XY[] = []
+  for (const p of points) {
+    const [x, y] = toLocalXY(p[0], p[1], o[0], o[1])
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * 2 * Math.PI
+      // 1/cos(pi/16) so the polygon contains the whole circle
+      const r = margin_m / Math.cos(Math.PI / 16)
+      cloud.push([x + r * Math.cos(a), y + r * Math.sin(a)])
+    }
+  }
+  cloud.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const cross = (o2: XY, a: XY, b: XY) => (a[0] - o2[0]) * (b[1] - o2[1]) - (a[1] - o2[1]) * (b[0] - o2[0])
+  const lower: XY[] = [], upper: XY[] = []
+  for (const p of cloud) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop()
+    lower.push(p)
+  }
+  for (let i = cloud.length - 1; i >= 0; i--) {
+    const p = cloud[i]
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop()
+    upper.push(p)
+  }
+  const hull = [...lower.slice(0, -1), ...upper.slice(0, -1)]
+  return hull.map(([x, y]) => fromLocalXY(x, y, o[0], o[1]))
+}
+
+export function pointInLatLonPolygon(pt: LatLon, poly: LatLon[]): boolean {
+  if (poly.length < 3) return false
+  const o = poly[0]
+  return pointInPolygon(toLocalXY(pt[0], pt[1], o[0], o[1]), poly.map((p) => toLocalXY(p[0], p[1], o[0], o[1])))
+}
+
+/** Everything the operator set, so the plan can be opened and changed later. */
+export interface SavedPlan {
+  version: 1
+  station_id: number
+  params: Record<string, number | boolean | string | null>
+  route: RoutePin[]
+  no_spray_zones: NoSprayZone[]
+  fence_margin_m: number
+  saved_at: string
+}
+
+/** The `.plan` file stored as the field's exclusion/geofence file: a
+ *  QGroundControl plan whose geoFence holds the keep-in polygon, plus the
+ *  editable plan under "hecterra". The drone reads the fence from it. */
+export function planFileText(home: LatLon, fence: LatLon[], saved: SavedPlan, cruise_mps: number, hover_mps: number): string {
+  return JSON.stringify({
+    fileType: 'Plan',
+    version: 1,
+    groundStation: 'HecTerra',
+    mission: {
+      version: 2, firmwareType: 3, vehicleType: 2,
+      cruiseSpeed: cruise_mps, hoverSpeed: hover_mps,
+      plannedHomePosition: [home[0], home[1], 0], items: [],
+    },
+    geoFence: {
+      version: 2, circles: [],
+      polygons: fence.length >= 3 ? [{ inclusion: true, version: 1, polygon: fence.map((p) => [p[0], p[1]]) }] : [],
+    },
+    rallyPoints: { version: 2, points: [] },
+    hecterra: saved,
+  }, null, 2)
+}
+
+export function readPlanFile(text: string): { fence: LatLon[]; saved: SavedPlan | null } | null {
+  try {
+    const j = JSON.parse(text)
+    const poly = j?.geoFence?.polygons?.find((p: { inclusion?: boolean }) => p.inclusion !== false)
+    const fence: LatLon[] = Array.isArray(poly?.polygon) ? poly.polygon.map((p: number[]) => [Number(p[0]), Number(p[1])] as LatLon) : []
+    const saved = j?.hecterra?.version === 1 ? (j.hecterra as SavedPlan) : null
+    return { fence, saved }
+  } catch {
+    return null
+  }
+}
+
+/** Water flow the pump must deliver for a dose at a speed and row spacing. */
+export function requiredFlowLpm(rate_l_per_acre: number, spacing_m: number, speed_mps: number): number {
+  return (rate_l_per_acre * spacing_m * speed_mps * 60) / M2_PER_ACRE
+}
+
+/** Bearing (0..179) of the field's longest edge: rows along it mean the
+ *  fewest turns on most field shapes. */
+export function longestEdgeBearing(boundary: LatLon[]): number {
+  let best = 0, bestLen = -1
+  for (let i = 0; i < boundary.length; i++) {
+    const a = boundary[i], b = boundary[(i + 1) % boundary.length]
+    const d = haversineM(a[0], a[1], b[0], b[1])
+    if (d > bestLen) { bestLen = d; best = bearingDeg(a[0], a[1], b[0], b[1]) }
+  }
+  return Math.round(((best % 180) + 180) % 180)
 }

@@ -68,7 +68,8 @@ export const operatorApi = {
       .from('fields')
       .select(`
         field_id, farmer_id, field_name, crop_type, area_acres, boundary_coordinates,
-        is_verified, verification_date, created_at, station_id,
+        is_verified, verification_date, created_at, station_id, nearest_station_id,
+        exclusion_file_path,
         farmers(full_name, mobile_number, email)
       `)
       .eq('is_verified', false)
@@ -82,7 +83,8 @@ export const operatorApi = {
       .from('fields')
       .select(`
         field_id, farmer_id, field_name, crop_type, area_acres, boundary_coordinates,
-        is_verified, verification_date, created_at, station_id,
+        is_verified, verification_date, created_at, station_id, nearest_station_id,
+        exclusion_file_path,
         farmers(full_name, mobile_number, email)
       `)
       .eq('is_verified', true)
@@ -121,10 +123,19 @@ export const operatorApi = {
   /** Upload three generated `.waypoints` documents and verify the field in one
    *  go. Same storage layout and same `operator-actions` call as the manual
    *  upload path — only the bytes differ, because the planner wrote them. */
+  /** The saved `.plan` (geofence + the operator's editable plan), or null. */
+  loadPlanFile: async (path: string | null | undefined): Promise<string | null> => {
+    if (!path || !path.endsWith('.plan')) return null
+    const { data, error } = await supabase.storage.from('missions').download(path)
+    if (error || !data) return null
+    return data.text()
+  },
+
   verifyFieldWithGeneratedMissions: async (
     fieldId: number,
     stationId: number,
     missions: { base_to_field: string; field_to_base: string; polygon_spray: string },
+    planFile?: string | null,
   ) => {
     const colMap: Record<keyof typeof missions, string> = {
       base_to_field: 'base_to_field_file_path',
@@ -146,6 +157,18 @@ export const operatorApi = {
         })
       if (uploadErr) throw new Error(`Upload failed for ${key}: ${uploadErr.message}`)
       patch[colMap[key]] = path
+    }
+
+    if (planFile) {
+      // the keep-in geofence the drone enforces, plus the plan for editing later
+      JSON.parse(planFile)
+      const path = `field_${fieldId}/exclusion_${stamp}.plan`
+      const { error: planErr } = await supabase.storage.from('missions')
+        .upload(path, new Blob([planFile], { type: 'application/json' }), {
+          contentType: 'application/json', cacheControl: '3600', upsert: false,
+        })
+      if (planErr) throw new Error(`Upload failed for the geofence plan: ${planErr.message}`)
+      patch.exclusion_file_path = path
     }
 
     return authPost('operator-actions', {
